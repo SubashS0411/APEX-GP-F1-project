@@ -472,6 +472,19 @@ export class ControllerTransport extends BaseWsTransport {
       case 'status': {
         if (!msg.payload || typeof msg.payload !== 'object') return;
         const p = msg.payload as Record<string, unknown>;
+        const cars: [number, number, number, number][] = [];
+        if (Array.isArray(p.cars)) {
+          for (let i = 0; i < Math.min(8, p.cars.length); i++) {
+            const c = p.cars[i];
+            if (!Array.isArray(c) || c.length < 4) continue;
+            cars.push([
+              Math.round(clampNum(Number(c[0]), 0, 15)),
+              Math.round(clampNum(Number(c[1]), -1000, 1000)),
+              Math.round(clampNum(Number(c[2]), -1000, 1000)),
+              clampNum(Number(c[3]), -10, 10),
+            ]);
+          }
+        }
         this.callbacks.onStatus?.({
           speedKmh: Math.round(clampNum(Number(p.speedKmh), 0, 500)),
           gear: Math.round(clampNum(Number(p.gear), 1, 8)),
@@ -482,6 +495,8 @@ export class ControllerTransport extends BaseWsTransport {
           tyre: Math.round(clampNum(Number(p.tyre), 0, 100)),
           boost: Math.round(clampNum(Number(p.boost), 0, 100)),
           phase: typeof p.phase === 'string' ? p.phase : 'racing',
+          carIdx: typeof p.carIdx === 'number' ? Math.round(clampNum(p.carIdx, 0, 15)) : undefined,
+          cars: cars.length > 0 ? cars : undefined,
         });
         return;
       }

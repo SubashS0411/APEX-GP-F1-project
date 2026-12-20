@@ -440,21 +440,38 @@ export function attachRelayServer(httpsServer, options = {}) {
         const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
         const entry = room.controllers.get(playerId);
         if (!entry || !entry.ws || !msg.payload || typeof msg.payload !== 'object') return;
-        // Relay minimal validated telemetry snapshot without retaining game state
+        // Relay minimal validated telemetry + compact car positions without retaining game state
         const p = msg.payload;
+        const payload = {
+          speedKmh: Math.round(clamp(Number(p.speedKmh), 0, 500)),
+          gear: Math.round(clamp(Number(p.gear), 1, 8)),
+          pos: Math.round(clamp(Number(p.pos), 1, 20)),
+          lap: Math.round(clamp(Number(p.lap), 1, 99)),
+          totalLaps: Math.round(clamp(Number(p.totalLaps), 1, 99)),
+          fuel: Math.round(clamp(Number(p.fuel), 0, 100)),
+          tyre: Math.round(clamp(Number(p.tyre), 0, 100)),
+          boost: Math.round(clamp(Number(p.boost), 0, 100)),
+          phase: typeof p.phase === 'string' ? p.phase.slice(0, 16) : 'racing',
+        };
+        if (Number.isInteger(p.carIdx) && p.carIdx >= 0 && p.carIdx < 16) {
+          payload.carIdx = p.carIdx;
+        }
+        if (Array.isArray(p.cars)) {
+          const cars = [];
+          for (let i = 0; i < Math.min(8, p.cars.length); i++) {
+            const c = p.cars[i];
+            if (!Array.isArray(c) || c.length < 4) continue;
+            const idx = Math.round(clamp(Number(c[0]), 0, 15));
+            const x = Math.round(clamp(Number(c[1]), -1000, 1000));
+            const z = Math.round(clamp(Number(c[2]), -1000, 1000));
+            const h = Math.round(clamp(Number(c[3]), -10, 10) * 100) / 100;
+            cars.push([idx, x, z, h]);
+          }
+          payload.cars = cars;
+        }
         safeSend(entry.ws, {
           type: 'status',
-          payload: {
-            speedKmh: Math.round(clamp(Number(p.speedKmh), 0, 500)),
-            gear: Math.round(clamp(Number(p.gear), 1, 8)),
-            pos: Math.round(clamp(Number(p.pos), 1, 20)),
-            lap: Math.round(clamp(Number(p.lap), 1, 99)),
-            totalLaps: Math.round(clamp(Number(p.totalLaps), 1, 99)),
-            fuel: Math.round(clamp(Number(p.fuel), 0, 100)),
-            tyre: Math.round(clamp(Number(p.tyre), 0, 100)),
-            boost: Math.round(clamp(Number(p.boost), 0, 100)),
-            phase: typeof p.phase === 'string' ? p.phase.slice(0, 16) : 'racing',
-          },
+          payload,
         });
         return;
       }

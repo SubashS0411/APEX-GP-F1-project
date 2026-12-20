@@ -8,6 +8,7 @@ import {
   type ControllerStatusPayload,
 } from '../game/party/protocol';
 import { ControllerTransport } from '../game/party/Transport';
+import { MobileRaceView } from './MobileRaceView';
 
 const STATE_COLOR: Record<ConnectionState, string> = {
   connecting: '#F59E0B',
@@ -352,32 +353,44 @@ export function ControllerScreen() {
         </div>
       )}
 
-      {/* Telemetry Strip */}
-      <div className="grid grid-cols-5 gap-1.5 my-2 text-center font-mono">
-        <div className="bg-[#141923] border border-white/10 py-1.5">
-          <div className="text-[9px] text-slate-400">KM/H</div>
-          <div className="text-base font-black">{status.speedKmh}</div>
-        </div>
-        <div className="bg-[#141923] border border-white/10 py-1.5">
-          <div className="text-[9px] text-slate-400">GEAR</div>
-          <div className="text-base font-black text-[#00E5FF]">{status.gear}</div>
-        </div>
-        <div className="bg-[#141923] border border-white/10 py-1.5">
+      {/* Live Race Visualization (interpolated 60 fps radar / full track map) */}
+      <div className="flex-1 min-h-[140px] max-h-[42vh] my-1.5">
+        <MobileRaceView
+          cars={status.cars}
+          carIdx={status.carIdx}
+          phase={status.phase}
+          speedKmh={status.speedKmh}
+          gear={status.gear}
+          lap={status.lap}
+          totalLaps={status.totalLaps}
+          boostPct={status.boost}
+        />
+      </div>
+
+      {/* Compact Telemetry Strip */}
+      <div className="grid grid-cols-4 gap-1.5 mb-1.5 text-center font-mono">
+        <div className="bg-[#141923] border border-white/10 py-1">
           <div className="text-[9px] text-slate-400">POS</div>
-          <div className="text-base font-black">P{status.pos}</div>
+          <div className="text-sm font-black">P{status.pos}</div>
         </div>
-        <div className="bg-[#141923] border border-white/10 py-1.5">
+        <div className="bg-[#141923] border border-white/10 py-1">
+          <div className="text-[9px] text-slate-400">LAP</div>
+          <div className="text-sm font-black text-[#00E5FF]">
+            {status.lap}/{status.totalLaps}
+          </div>
+        </div>
+        <div className="bg-[#141923] border border-white/10 py-1">
           <div className="text-[9px] text-slate-400">TYRE</div>
-          <div className="text-base font-black">{status.tyre}%</div>
+          <div className="text-sm font-black">{status.tyre}%</div>
         </div>
-        <div className="bg-[#141923] border border-white/10 py-1.5">
+        <div className="bg-[#141923] border border-white/10 py-1">
           <div className="text-[9px] text-slate-400">FUEL</div>
-          <div className="text-base font-black">{status.fuel}%</div>
+          <div className="text-sm font-black">{status.fuel}%</div>
         </div>
       </div>
 
       {/* Main Touch / Tilt Controls */}
-      <div className="flex-1 grid grid-cols-2 gap-3 min-h-[180px]">
+      <div className="h-[34vh] min-h-[140px] max-h-[240px] grid grid-cols-2 gap-2.5">
         {/* Left: Steering */}
         <div className="flex flex-col gap-2">
           {tiltEnabled ? (

@@ -896,6 +896,16 @@ export class GameEngine {
     const standings =
       this.phase === 'finished' ? this.race.finishedSnapshot : this.cachedStandings;
     const standing = standings.find((s) => s.id === carId);
+    const carIdx = CONFIG.drivers.findIndex((d) => d.id === carId);
+    const compactCars: [number, number, number, number][] = this.cars.map((c) => {
+      const idx = CONFIG.drivers.findIndex((d) => d.id === c.config.id);
+      return [
+        idx >= 0 ? idx : 0,
+        Math.round(c.physics.x),
+        Math.round(c.physics.z),
+        Math.round(c.physics.heading * 100) / 100,
+      ];
+    });
     return {
       speedKmh: Math.round(Math.abs(car.physics.forwardSpeed) * 3.6),
       gear: car.physics.gear,
@@ -906,6 +916,8 @@ export class GameEngine {
       tyre: Math.round(car.tyreWear),
       boost: Math.round(car.physics.boostEnergy * 100),
       phase: this.phase,
+      carIdx: carIdx >= 0 ? carIdx : undefined,
+      cars: compactCars,
     };
   }
 

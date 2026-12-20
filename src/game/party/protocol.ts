@@ -9,6 +9,9 @@ export interface ControllerInputPacket {
   boost: boolean;
 }
 
+/** Compact live car state: [driverIndex, xMeters, zMeters, headingRad]. */
+export type CompactCarState = [number, number, number, number];
+
 export interface ControllerStatusPayload {
   speedKmh: number;
   gear: number;
@@ -19,6 +22,8 @@ export interface ControllerStatusPayload {
   tyre: number;
   boost: number;
   phase: string;
+  carIdx?: number;
+  cars?: CompactCarState[];
 }
 
 export interface PartyControllerMember {
