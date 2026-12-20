@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Keyboard, Play, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Keyboard, Play, Smartphone, X } from 'lucide-react';
 import { AI_CONFIG } from '../game/ai/aiConfig';
 import type { TyreCompound } from '../game/config';
 import type { WeatherMode } from '../game/effects/WeatherSystem';
@@ -21,6 +21,7 @@ interface IntroScreenProps {
   onChangeWeather: (w: WeatherMode) => void;
   onChangeCompound: (c: TyreCompound) => void;
   onStart: () => void;
+  onOpenParty?: () => void;
 }
 
 type SetupStepId = 'difficulty' | 'grid' | 'laps' | 'weather' | 'compound' | 'tod' | 'quality';
@@ -112,6 +113,7 @@ export function IntroScreen({
   onChangeWeather,
   onChangeCompound,
   onStart,
+  onOpenParty,
 }: IntroScreenProps) {
   const [showControls, setShowControls] = useState(false);
   /** -1 = clean landing home screen, 0..SETUP_STEPS.length-1 = single-question setup step */
@@ -163,7 +165,7 @@ export function IntroScreen({
       />
 
       <main className="relative z-10 flex flex-1 items-center px-8 md:px-16">
-        <div className="max-w-lg w-full pointer-events-auto">
+        <div className="max-w-2xl w-full pointer-events-auto">
           <svg
             viewBox="0 0 460 112"
             className={`${isWizardOpen ? 'w-[min(280px,62vw)] mb-3' : 'w-[min(430px,82vw)] mb-4'} h-auto transition-all`}
@@ -202,6 +204,18 @@ export function IntroScreen({
                   <Play className="w-4 h-4 fill-current" />
                   <span>Start Race</span>
                 </button>
+
+                {onOpenParty && (
+                  <button
+                    type="button"
+                    data-party="true"
+                    onClick={onOpenParty}
+                    className="gp-btn-secondary inline-flex items-center gap-2 px-5 py-3.5 text-sm font-semibold tracking-[0.12em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4 text-[#00E5FF]" />
+                    <span>Party Mode</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

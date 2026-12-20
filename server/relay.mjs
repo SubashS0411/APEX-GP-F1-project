@@ -1,0 +1,515 @@
+import crypto from 'node:crypto';
+import { WebSocket, WebSocketServer } from 'ws';
+
+/** Unambiguous 24-letter room code alphabet (no O/0/I/1). */
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const ROOM_CODE_LENGTH = 4;
+export const MAX_PLAYERS_PER_ROOM = 4;
+export const MAX_MESSAGE_BYTES = 1024;
+export const MAX_MESSAGES_PER_SEC = 120;
+export const HEARTBEAT_INTERVAL_MS = 2000;
+export const HOST_GRACE_PERIOD_MS = 60_000;
+
+const PLAYER_ID_RE = /^[A-Za-z0-9_-]{4,48}$/;
+const ROOM_CODE_RE = new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`);
+
+function clamp(v, min, max) {
+  if (!Number.isFinite(v)) return 0;
+  if (v < min) return min;
+  if (v > max) return max;
+  return v;
+}
+
+function sanitizeName(raw) {
+  if (typeof raw !== 'string') return 'Driver';
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 16);
+  return cleaned || 'Driver';
+}
+
+function safeEqualHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function generateRoomCode(existingRooms) {
+  for (let attempt = 0; attempt < 64; attempt++) {
+    let code = '';
+    const bytes = crypto.randomBytes(ROOM_CODE_LENGTH);
+    for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+      code += ROOM_CODE_ALPHABET[bytes[i] % ROOM_CODE_ALPHABET.length];
+    }
+    if (!existingRooms.has(code)) return code;
+  }
+  throw new Error('Unable to allocate unique room code');
+}
+
+function safeSend(ws, obj) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify(obj));
+  } catch {
+    // Socket closed mid-write; cleanup runs on 'close'.
+  }
+}
+
+/**
+ * Pure WebSocket relay attached to an existing HTTPS server at path /ws.
+ * Holds NO game state — only room membership, host grace timers, and last input seq.
+ */
+export function attachRelayServer(httpsServer, options = {}) {
+  const path = options.path ?? '/ws';
+  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
+  const hostGraceMs = options.hostGraceMs ?? HOST_GRACE_PERIOD_MS;
+
+  const wss = new WebSocketServer({
+    server: httpsServer,
+    path,
+    perMessageDeflate: false,
+    maxPayload: MAX_MESSAGE_BYTES,
+  });
+
+  /** @type {Map<string, any>} */
+  const rooms = new Map();
+  /** @type {WeakMap<WebSocket, any>} */
+  const metaMap = new WeakMap();
+
+  function getMeta(ws) {
+    let m = metaMap.get(ws);
+    if (!m) {
+      m = {
+        role: null, // 'host' | 'controller'
+        roomCode: null,
+        playerId: null,
+        msgWindowStart: Date.now(),
+        msgCount: 0,
+        droppedCount: 0,
+        lastPingSentAt: 0,
+        latencyMs: null,
+        awaitingPong: false,
+      };
+      metaMap.set(ws, m);
+    }
+    return m;
+  }
+
+  function isRateAllowed(meta, now) {
+    if (now - meta.msgWindowStart >= 1000) {
+      meta.msgWindowStart = now;
+      meta.msgCount = 0;
+      meta.droppedCount = Math.max(0, meta.droppedCount - 120);
+    }
+    meta.msgCount += 1;
+    if (meta.msgCount > MAX_MESSAGES_PER_SEC) {
+      meta.droppedCount += 1;
+      return false;
+    }
+    return true;
+  }
+
+  function countRoomPlayers(room) {
+    return room.controllers.size;
+  }
+
+  function destroyRoom(room, notifyReason = 'room_closed') {
+    if (room.hostGraceTimer) {
+      clearTimeout(room.hostGraceTimer);
+      room.hostGraceTimer = null;
+    }
+    for (const c of room.controllers.values()) {
+      if (c.ws) {
+        safeSend(c.ws, { type: notifyReason, room: room.code });
+        const cm = getMeta(c.ws);
+        cm.roomCode = null;
+        cm.role = null;
+      }
+    }
+    room.controllers.clear();
+    rooms.delete(room.code);
+  }
+
+  function maybeDeleteIfEmpty(room) {
+    const hasHost = room.hostWs && room.hostWs.readyState === WebSocket.OPEN;
+    let hasConnectedController = false;
+    for (const c of room.controllers.values()) {
+      if (c.ws && c.ws.readyState === WebSocket.OPEN) {
+        hasConnectedController = true;
+        break;
+      }
+    }
+    if (!hasHost && !room.hostGraceTimer && !hasConnectedController) {
+      destroyRoom(room);
+    }
+  }
+
+  function handleMessage(ws, raw) {
+    const meta = getMeta(ws);
+    const now = Date.now();
+    if (!isRateAllowed(meta, now)) {
+      if (meta.droppedCount > 360) {
+        ws.close(1008, 'Rate limit exceeded');
+      }
+      return;
+    }
+
+    let msg;
+    try {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+      if (Buffer.byteLength(text, 'utf8') > MAX_MESSAGE_BYTES) return;
+      msg = JSON.parse(text);
+    } catch {
+      return; // Ignore malformed JSON
+    }
+    if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+
+    switch (msg.type) {
+      case 'pong': {
+        if (typeof msg.ts === 'number' && Number.isFinite(msg.ts) && msg.ts > 0) {
+          const rtt = Math.max(0, Math.min(9999, Math.round(now - msg.ts)));
+          meta.latencyMs = rtt;
+          meta.awaitingPong = false;
+          if (meta.role === 'controller' && meta.roomCode) {
+            const room = rooms.get(meta.roomCode);
+            if (room) {
+              const entry = room.controllers.get(meta.playerId);
+              if (entry) entry.latencyMs = rtt;
+              safeSend(ws, { type: 'latency', ms: rtt });
+              safeSend(room.hostWs, { type: 'latency', playerId: meta.playerId, ms: rtt });
+            }
+          } else if (meta.role === 'host') {
+            safeSend(ws, { type: 'latency', ms: rtt });
+          }
+        }
+        return;
+      }
+
+      case 'ping': {
+        const ts = typeof msg.ts === 'number' && Number.isFinite(msg.ts) ? msg.ts : now;
+        safeSend(ws, { type: 'pong', ts });
+        return;
+      }
+
+      case 'create_room': {
+        // Detach previous host room if reusing socket
+        if (meta.role === 'host' && meta.roomCode) {
+          const old = rooms.get(meta.roomCode);
+          if (old) destroyRoom(old);
+        }
+        const code = generateRoomCode(rooms);
+        const hostToken = crypto.randomBytes(16).toString('hex');
+        const room = {
+          code,
+          hostToken,
+          hostWs: ws,
+          hostGraceTimer: null,
+          /** @type {Map<string, { playerId: string, name: string, slot: number | null, ws: WebSocket | null, lastSeq: number, latencyMs: number | null, accepted: boolean }>} */
+          controllers: new Map(),
+        };
+        rooms.set(code, room);
+        meta.role = 'host';
+        meta.roomCode = code;
+        meta.playerId = null;
+        safeSend(ws, { type: 'room_created', room: code, hostToken });
+        return;
+      }
+
+      case 'reconnect_host': {
+        const code = typeof msg.room === 'string' ? msg.room.trim().toUpperCase() : '';
+        const token = typeof msg.hostToken === 'string' ? msg.hostToken.trim() : '';
+        const room = rooms.get(code);
+        if (!room || !safeEqualHex(room.hostToken, token)) {
+          safeSend(ws, { type: 'error', reason: 'invalid_host_reconnect' });
+          return;
+        }
+        if (room.hostGraceTimer) {
+          clearTimeout(room.hostGraceTimer);
+          room.hostGraceTimer = null;
+        }
+        room.hostWs = ws;
+        meta.role = 'host';
+        meta.roomCode = code;
+        meta.playerId = null;
+
+        const roster = [];
+        for (const c of room.controllers.values()) {
+          roster.push({
+            playerId: c.playerId,
+            name: c.name,
+            slot: c.slot,
+            accepted: c.accepted,
+            connected: !!(c.ws && c.ws.readyState === WebSocket.OPEN),
+            latencyMs: c.latencyMs,
+          });
+          safeSend(c.ws, { type: 'host_reconnected', room: code });
+        }
+        safeSend(ws, { type: 'host_reconnected', room: code, controllers: roster });
+        return;
+      }
+
+      case 'join': {
+        const code = typeof msg.room === 'string' ? msg.room.trim().toUpperCase() : '';
+        if (!ROOM_CODE_RE.test(code)) {
+          safeSend(ws, { type: 'rejected', reason: 'invalid_room_code' });
+          return;
+        }
+        const room = rooms.get(code);
+        if (!room) {
+          safeSend(ws, { type: 'rejected', reason: 'room_not_found' });
+          return;
+        }
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
+        if (!PLAYER_ID_RE.test(playerId)) {
+          safeSend(ws, { type: 'rejected', reason: 'invalid_player_id' });
+          return;
+        }
+        const name = sanitizeName(msg.name);
+        const existing = room.controllers.get(playerId);
+
+        if (!existing && countRoomPlayers(room) >= MAX_PLAYERS_PER_ROOM) {
+          safeSend(ws, { type: 'rejected', reason: 'room_full' });
+          return;
+        }
+
+        const isRejoin = !!existing;
+        if (existing) {
+          if (existing.ws && existing.ws !== ws && existing.ws.readyState === WebSocket.OPEN) {
+            existing.ws.close(1000, 'Replaced by rejoin');
+          }
+          existing.ws = ws;
+          existing.name = name;
+          existing.lastSeq = -1; // Allow fresh seq stream after reconnect
+        } else {
+          room.controllers.set(playerId, {
+            playerId,
+            name,
+            slot: null,
+            ws,
+            lastSeq: -1,
+            latencyMs: null,
+            accepted: false,
+          });
+        }
+
+        meta.role = 'controller';
+        meta.roomCode = code;
+        meta.playerId = playerId;
+
+        if (!room.hostWs || room.hostWs.readyState !== WebSocket.OPEN) {
+          safeSend(ws, { type: 'host_disconnected', room: code, graceSeconds: Math.round(hostGraceMs / 1000) });
+          return;
+        }
+
+        safeSend(room.hostWs, {
+          type: 'join_request',
+          room: code,
+          playerId,
+          name,
+          rejoin: isRejoin,
+          previousSlot: existing?.slot ?? null,
+        });
+        return;
+      }
+
+      case 'join_response': {
+        if (meta.role !== 'host' || !meta.roomCode) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || room.hostWs !== ws) return;
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
+        const entry = room.controllers.get(playerId);
+        if (!entry) return;
+
+        if (msg.accepted === true) {
+          const slot = Number.isInteger(msg.slot) ? Math.max(0, Math.min(MAX_PLAYERS_PER_ROOM - 1, msg.slot)) : 0;
+          entry.slot = slot;
+          entry.accepted = true;
+          safeSend(entry.ws, { type: 'accepted', room: room.code, playerId, slot, name: entry.name });
+        } else {
+          const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 64) : 'rejected_by_host';
+          safeSend(entry.ws, { type: 'rejected', reason });
+          room.controllers.delete(playerId);
+        }
+        return;
+      }
+
+      case 'kick': {
+        if (meta.role !== 'host' || !meta.roomCode) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || room.hostWs !== ws) return;
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
+        const entry = room.controllers.get(playerId);
+        if (!entry) return;
+        safeSend(entry.ws, { type: 'kicked', room: room.code });
+        if (entry.ws) {
+          const cm = getMeta(entry.ws);
+          cm.roomCode = null;
+          cm.role = null;
+        }
+        room.controllers.delete(playerId);
+        return;
+      }
+
+      case 'input': {
+        if (meta.role !== 'controller' || !meta.roomCode || !meta.playerId) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || !room.hostWs || room.hostWs.readyState !== WebSocket.OPEN) return;
+        const entry = room.controllers.get(meta.playerId);
+        if (!entry || entry.ws !== ws || !entry.accepted) return;
+
+        const seq = Number.isInteger(msg.seq) && msg.seq >= 0 ? msg.seq : -1;
+        if (seq < 0) return;
+        // Drop stale out-of-order seq packets (allow wrap/reset if dropped > 1,000,000)
+        if (entry.lastSeq >= 0 && seq <= entry.lastSeq && entry.lastSeq - seq < 1_000_000) {
+          return;
+        }
+        entry.lastSeq = seq;
+
+        const steer = clamp(Number(msg.steer), -1, 1);
+        const throttle = clamp(Number(msg.throttle), 0, 1);
+        const brake = clamp(Number(msg.brake), 0, 1);
+        const handbrake = Boolean(msg.handbrake);
+        const boost = Boolean(msg.boost);
+
+        safeSend(room.hostWs, {
+          type: 'input',
+          playerId: entry.playerId,
+          slot: entry.slot,
+          seq,
+          steer,
+          throttle,
+          brake,
+          handbrake,
+          boost,
+        });
+        return;
+      }
+
+      case 'status': {
+        if (meta.role !== 'host' || !meta.roomCode) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || room.hostWs !== ws) return;
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
+        const entry = room.controllers.get(playerId);
+        if (!entry || !entry.ws || !msg.payload || typeof msg.payload !== 'object') return;
+        // Relay minimal validated telemetry snapshot without retaining game state
+        const p = msg.payload;
+        safeSend(entry.ws, {
+          type: 'status',
+          payload: {
+            speedKmh: Math.round(clamp(Number(p.speedKmh), 0, 500)),
+            gear: Math.round(clamp(Number(p.gear), 1, 8)),
+            pos: Math.round(clamp(Number(p.pos), 1, 20)),
+            lap: Math.round(clamp(Number(p.lap), 1, 99)),
+            totalLaps: Math.round(clamp(Number(p.totalLaps), 1, 99)),
+            fuel: Math.round(clamp(Number(p.fuel), 0, 100)),
+            tyre: Math.round(clamp(Number(p.tyre), 0, 100)),
+            boost: Math.round(clamp(Number(p.boost), 0, 100)),
+            phase: typeof p.phase === 'string' ? p.phase.slice(0, 16) : 'racing',
+          },
+        });
+        return;
+      }
+
+      case 'event': {
+        if (meta.role !== 'host' || !meta.roomCode) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || room.hostWs !== ws) return;
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
+        const entry = room.controllers.get(playerId);
+        if (!entry || !entry.ws || typeof msg.name !== 'string') return;
+        safeSend(entry.ws, {
+          type: 'event',
+          name: msg.name.slice(0, 32),
+          text: typeof msg.text === 'string' ? msg.text.slice(0, 80) : undefined,
+        });
+        return;
+      }
+
+      default:
+        return;
+    }
+  }
+
+  function handleClose(ws) {
+    const meta = getMeta(ws);
+    if (!meta.roomCode) return;
+    const room = rooms.get(meta.roomCode);
+    if (!room) return;
+
+    if (meta.role === 'host' && room.hostWs === ws) {
+      room.hostWs = null;
+      if (room.controllers.size === 0) {
+        destroyRoom(room);
+        return;
+      }
+      for (const c of room.controllers.values()) {
+        safeSend(c.ws, {
+          type: 'host_disconnected',
+          room: room.code,
+          graceSeconds: Math.round(hostGraceMs / 1000),
+        });
+      }
+      if (room.hostGraceTimer) clearTimeout(room.hostGraceTimer);
+      room.hostGraceTimer = setTimeout(() => {
+        destroyRoom(room, 'room_closed');
+      }, hostGraceMs);
+      return;
+    }
+
+    if (meta.role === 'controller' && meta.playerId) {
+      const entry = room.controllers.get(meta.playerId);
+      if (entry && entry.ws === ws) {
+        entry.ws = null;
+        if (room.hostWs && room.hostWs.readyState === WebSocket.OPEN) {
+          safeSend(room.hostWs, {
+            type: 'controller_disconnected',
+            playerId: entry.playerId,
+            slot: entry.slot,
+            name: entry.name,
+          });
+        }
+        maybeDeleteIfEmpty(room);
+      }
+    }
+  }
+
+  wss.on('connection', (ws, req) => {
+    // Enable TCP_NODELAY for immediate low-latency relay packets
+    if (req.socket && typeof req.socket.setNoDelay === 'function') {
+      req.socket.setNoDelay(true);
+    }
+    getMeta(ws);
+    ws.on('message', (data) => handleMessage(ws, data));
+    ws.on('close', () => handleClose(ws));
+    ws.on('error', () => handleClose(ws));
+  });
+
+  // 2 s application-level heartbeat ping/pong with RTT latency measurement
+  const heartbeatTimer = setInterval(() => {
+    const now = Date.now();
+    for (const ws of wss.clients) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const meta = getMeta(ws);
+      meta.lastPingSentAt = now;
+      meta.awaitingPong = true;
+      safeSend(ws, { type: 'ping', ts: now });
+    }
+  }, heartbeatMs);
+
+  wss.on('close', () => clearInterval(heartbeatTimer));
+
+  return {
+    wss,
+    getRoomCount: () => rooms.size,
+    close: () => {
+      clearInterval(heartbeatTimer);
+      for (const room of rooms.values()) {
+        if (room.hostGraceTimer) clearTimeout(room.hostGraceTimer);
+      }
+      rooms.clear();
+      return new Promise((resolve) => wss.close(() => resolve()));
+    },
+  };
+}

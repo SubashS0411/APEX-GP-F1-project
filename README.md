@@ -166,6 +166,55 @@ npm run preview   # serves the production build locally
 | No sound | Click the page once; browsers only start audio after a user interaction |
 | Keys not responding | Click inside the game window to give it keyboard focus |
 
+## 📱 Party mode (local Wi-Fi)
+
+Turn up to 4 phones on the same Wi-Fi network into low-latency tilt/touch controllers with no cloud services, no external relays, and no API keys. Everything runs locally on the host laptop over a single HTTPS server (`express` + `ws` on `/ws`).
+
+### Requirements
+
+- Host laptop and phones connected to the **same local Wi-Fi network** (or a mobile hotspot).
+- **Node.js** LTS installed on the host laptop.
+- Modern mobile browser (Chrome on Android, Safari on iPhone).
+
+### Commands
+
+```bash
+npm run party      # builds /dist and starts the HTTPS + WebSocket relay server on port 3000
+npm run party:dev  # restarts the relay server quickly against the existing /dist build
+PORT=4000 npm run party  # optional custom port override
+```
+
+On startup, the server prints the `localhost` URL, every detected LAN IPv4 URL, and a scannable QR code in the terminal. A self-signed TLS certificate (covering `localhost` and all detected LAN IPs in its Subject Alternative Names) is generated on first run and cached in `/server/.cert`. HTTPS is required so mobile browsers unlock tilt steering (`DeviceOrientation`).
+
+### How to join from phones
+
+1. On the host laptop, open the printed URL and click **Party Mode** on the home screen.
+2. A **4-letter room code** and a QR code pointing to `https://<LAN-IP>:<port>/?role=controller&room=<CODE>` appear (never `localhost`).
+3. Scan the QR code with each phone's camera (or type the URL and room code manually).
+4. Accept the self-signed certificate warning once (steps below).
+5. Enter a driver name and tap **Join Lobby**. Up to 4 phones can connect; each shows its live ping (`ms`) and connection state.
+6. On the phone, tap **Touch / Tilt** to toggle tilt steering (iPhone prompts for motion sensor access on tap), then use **Gas**, **Brake**, **Drift**, and **ERS**.
+
+### Accepting the self-signed certificate
+
+Because the certificate is generated locally for your laptop's Wi-Fi IP, browsers show a one-time warning:
+
+- **Android (Chrome)**: Tap **Advanced** → **Proceed to `<LAN-IP>` (unsafe)**.
+- **iPhone (Safari)**: Tap **Show Details** → **visit this website** → **Visit Website** (confirm with passcode/Face ID if prompted).
+
+Since the web app and WebSocket relay (`/ws`) share the exact same HTTPS origin and port, you only need to accept the certificate **once per phone**.
+
+### Troubleshooting (Party mode)
+
+| Problem | Fix |
+| ------- | --- |
+| Phone cannot load the page (timeout) | Allow Node.js / port `3000` (or your `PORT`) through the laptop firewall (Windows Defender Firewall, macOS Firewall, or `ufw`). |
+| Works on laptop, fails on phone on campus/public Wi-Fi | Many routers enable **AP / Client Isolation**, blocking device-to-device traffic. Switch to a home router or use the **hotspot fallback** below. |
+| Hotspot fallback | Turn on your phone's personal hotspot (or the laptop's mobile hotspot), connect all devices to it, restart `npm run party` so the new IP is added to the certificate SANs, and scan the new QR code. |
+| Laptop switched Wi-Fi networks | Restart `npm run party`. The server detects the changed LAN IPv4 address and automatically regenerates `/server/.cert` with the new IP. |
+| Tilt steering does not respond on iPhone | Verify you loaded the page over `https://`, tapped **Touch** to switch to **Tilt On**, and accepted the motion permission prompt. |
+| Disconnected phone or host refresh | Controllers automatically reconnect with exponential backoff (up to 5 s) and rejoin with the same driver ID. If the host disconnects, the room stays alive for 60 seconds so the host can reconnect. |
+
 ## 🗂️ Project Structure
 
 ```text

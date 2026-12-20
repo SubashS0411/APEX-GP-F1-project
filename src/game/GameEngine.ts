@@ -24,6 +24,7 @@ import type {
   GraphicsQuality,
   GridPreference,
   HudSnapshot,
+  InputState,
   PerfStats,
   StandingEntry,
   TelemetrySample,
@@ -178,6 +179,7 @@ export class GameEngine {
   private readonly sunFlareMat: THREE.SpriteMaterial;
   private readonly sunFlareTex: THREE.CanvasTexture;
   private readonly input = new InputManager();
+  private remotePlayerInput: InputState | null = null;
   private readonly race = new RaceManager();
   private readonly audio = new AudioEngine();
   private readonly collisions = new CollisionSystem();
@@ -763,6 +765,11 @@ export class GameEngine {
     this.pushHudSnapshot();
   }
 
+  /** Sets or clears live remote phone controller input for Party Mode slot P1. */
+  setRemoteControllerInput(input: InputState | null): void {
+    this.remotePlayerInput = input;
+  }
+
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     this.suggestLowerQuality = false;
@@ -1064,9 +1071,10 @@ export class GameEngine {
               this.aeroAssistScratch.drsActive = this.playerAeroScratch.drsAvailable;
               this.aeroAssistScratch.gripMultiplier = tyreGrip;
               this.aeroAssistScratch.wetDragBonus = this.weather.trackWetness;
+              const activeInput = this.remotePlayerInput ?? playerInput;
               stepVehiclePhysics(
                 car.physics,
-                playerInput,
+                activeInput,
                 fixedDt,
                 info,
                 tyrePace * fuelPace,
