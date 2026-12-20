@@ -9,7 +9,7 @@ const SECTOR_FILL: Record<'none' | 'green' | 'purple' | 'yellow', { bg: string; 
   none: { bg: '#1F2631', text: '#94A3B8' },
   green: { bg: '#22C55E', text: '#0A160E' },
   purple: { bg: '#9333EA', text: '#FFFFFF' },
-  yellow: { bg: '#DC2626', text: '#FFFFFF' },
+  yellow: { bg: '#FACC15', text: '#1A1402' },
 };
 
 export function LapDeltaCard({ hud }: LapDeltaCardProps) {

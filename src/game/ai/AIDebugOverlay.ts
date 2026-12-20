@@ -25,6 +25,10 @@ export class AIDebugOverlay {
   private readonly lineGeo: THREE.BufferGeometry;
   private readonly lineMat: THREE.LineBasicMaterial;
   private readonly targetLineMat: THREE.LineBasicMaterial;
+  private readonly targetPointsGeo: THREE.BufferGeometry;
+  private readonly targetPointsAttr: THREE.BufferAttribute;
+  private readonly targetPointsMat: THREE.PointsMaterial;
+  private readonly targetPointsMesh: THREE.Points;
   private readonly carVisuals = new Map<string, CarDebugVisual>();
   private updateTimer = 0;
 
@@ -57,6 +61,24 @@ export class AIDebugOverlay {
     const racingLineMesh = new THREE.Line(this.lineGeo, this.lineMat);
     racingLineMesh.frustumCulled = false;
     this.group.add(racingLineMesh);
+
+    // Pooled single-draw-call target point markers (up to 12 AI cars)
+    const ptArray = new Float32Array(12 * 3);
+    this.targetPointsGeo = new THREE.BufferGeometry();
+    this.targetPointsAttr = new THREE.BufferAttribute(ptArray, 3);
+    this.targetPointsGeo.setAttribute('position', this.targetPointsAttr);
+    this.targetPointsGeo.setDrawRange(0, 0);
+    this.targetPointsMat = new THREE.PointsMaterial({
+      color: 0xffd000,
+      size: 1.05,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+    });
+    this.targetPointsMesh = new THREE.Points(this.targetPointsGeo, this.targetPointsMat);
+    this.targetPointsMesh.frustumCulled = false;
+    this.group.add(this.targetPointsMesh);
   }
 
   setVisible(v: boolean): void {
@@ -102,6 +124,9 @@ export class AIDebugOverlay {
     const refreshLabels = this.updateTimer >= 0.1;
     if (refreshLabels) this.updateTimer = 0;
 
+    const ptArr = this.targetPointsAttr.array as Float32Array;
+    let ptCount = 0;
+
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i];
       if (car.config.isPlayer) continue;
@@ -115,6 +140,13 @@ export class AIDebugOverlay {
       arr[4] = car.aiTargetY + 0.35;
       arr[5] = car.aiTargetZ;
       cv.posAttr.needsUpdate = true;
+
+      if (ptCount < 12) {
+        ptArr[ptCount * 3] = car.aiTargetX;
+        ptArr[ptCount * 3 + 1] = car.aiTargetY + 0.45;
+        ptArr[ptCount * 3 + 2] = car.aiTargetZ;
+        ptCount++;
+      }
 
       cv.label.position.set(car.physics.x, car.physics.y + 1.95, car.physics.z);
 
@@ -150,12 +182,17 @@ export class AIDebugOverlay {
         }
       }
     }
+
+    this.targetPointsGeo.setDrawRange(0, ptCount);
+    this.targetPointsAttr.needsUpdate = true;
   }
 
   dispose(): void {
     this.lineGeo.dispose();
     this.lineMat.dispose();
     this.targetLineMat.dispose();
+    this.targetPointsGeo.dispose();
+    this.targetPointsMat.dispose();
     this.carVisuals.forEach((cv) => {
       cv.line.geometry.dispose();
       (cv.label.material as THREE.SpriteMaterial).dispose();
