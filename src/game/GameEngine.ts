@@ -12,6 +12,8 @@ import { PostProcessor } from './effects/PostProcessing';
 import { RainOverlay } from './effects/RainOverlay';
 import { WeatherSystem, type WeatherMode } from './effects/WeatherSystem';
 import { InputManager } from './input/InputManager';
+import { RemoteInputSource } from './input/RemoteInputSource';
+import type { ControllerInputPacket, ControllerStatusPayload, PartyControllerMember } from './party/protocol';
 import { isInPitWindow, updateCarPitStop } from './race/PitStopSystem';
 import { RaceManager } from './race/RaceManager';
 import { CheckpointSystem } from './track/Checkpoints';
@@ -24,7 +26,7 @@ import type {
   GraphicsQuality,
   GridPreference,
   HudSnapshot,
-  InputState,
+  InputMonitorRow,
   PerfStats,
   StandingEntry,
   TelemetrySample,
@@ -179,7 +181,11 @@ export class GameEngine {
   private readonly sunFlareMat: THREE.SpriteMaterial;
   private readonly sunFlareTex: THREE.CanvasTexture;
   private readonly input = new InputManager();
-  private remotePlayerInput: InputState | null = null;
+  /** One car binding per Party Mode slot 0..3; remaining cars stay AI rivals. */
+  public static readonly SLOT_CAR_IDS = ['player', 'ai-1', 'ai-2', 'ai-3'] as const;
+  private readonly remoteInputsByPlayer = new Map<string, RemoteInputSource>();
+  private readonly carIdByPlayer = new Map<string, string>();
+  private readonly playerByCarId = new Map<string, string>();
   private readonly race = new RaceManager();
   private readonly audio = new AudioEngine();
   private readonly collisions = new CollisionSystem();
@@ -228,8 +234,9 @@ export class GameEngine {
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private telemetryHistory: TelemetrySample[] = [];
 
-  // Performance monitor state
+  // Performance & diagnostic monitor state
   private showPerfOverlay = false;
+  private showInputMonitor = false;
   private suggestLowerQuality = false;
   private lowFpsDuration = 0;
   private fpsSamples: number[] = [];
@@ -558,12 +565,14 @@ export class GameEngine {
     if (this.phase === 'racing' || this.phase === 'countdown') {
       this.phase = 'paused';
       this.audio.silenceLoops();
+      this.remoteInputsByPlayer.forEach((src) => src.clearInputs());
       this.syncBodyDataset();
       this.pushHudSnapshot();
     } else if (this.phase === 'paused') {
       this.phase = this.race.totalRaceTime > 0 ? 'racing' : 'countdown';
       this.lastFrameMs = performance.now();
       this.input.clearAll();
+      this.remoteInputsByPlayer.forEach((src) => src.clearInputs());
       this.syncBodyDataset();
       this.pushHudSnapshot();
     }
@@ -572,6 +581,7 @@ export class GameEngine {
   goToMainMenu(): void {
     this.audio.silenceLoops();
     this.input.clearAll();
+    this.remoteInputsByPlayer.forEach((src) => src.clearInputs());
     this.resetGrid();
     this.phase = 'title';
     this.syncBodyDataset();
@@ -765,9 +775,138 @@ export class GameEngine {
     this.pushHudSnapshot();
   }
 
-  /** Sets or clears live remote phone controller input for Party Mode slot P1. */
-  setRemoteControllerInput(input: InputState | null): void {
-    this.remotePlayerInput = input;
+  /**
+   * Reconciles per-player RemoteInputSource instances and unique slot->car bindings
+   * against the authoritative Party Mode member roster.
+   */
+  syncRemoteControllers(members: PartyControllerMember[]): void {
+    const activeIds = new Set<string>();
+    const claimedCarIds = new Set<string>();
+
+    // Sort by slot so deterministic ownership holds if ever reconciling multiple entries.
+    const sorted = [...members].sort((a, b) => a.slot - b.slot);
+    for (const member of sorted) {
+      if (!Number.isInteger(member.slot) || member.slot < 0 || member.slot >= GameEngine.SLOT_CAR_IDS.length) {
+        continue;
+      }
+      const carId = GameEngine.SLOT_CAR_IDS[member.slot];
+      if (claimedCarIds.has(carId)) {
+        console.warn(`[APEX GP] Ignoring duplicate slot ${member.slot} binding for playerId=${member.playerId}`);
+        continue;
+      }
+      claimedCarIds.add(carId);
+      activeIds.add(member.playerId);
+
+      const prevCarId = this.carIdByPlayer.get(member.playerId);
+      if (prevCarId && prevCarId !== carId && this.playerByCarId.get(prevCarId) === member.playerId) {
+        this.playerByCarId.delete(prevCarId);
+      }
+
+      const existing = this.remoteInputsByPlayer.get(member.playerId);
+      if (existing) {
+        existing.updateMember(member.slot, member.name, member.connected, member.latencyMs);
+      } else {
+        this.remoteInputsByPlayer.set(
+          member.playerId,
+          new RemoteInputSource(member.playerId, member.slot, member.name, member.connected, member.latencyMs)
+        );
+      }
+      this.carIdByPlayer.set(member.playerId, carId);
+      this.playerByCarId.set(carId, member.playerId);
+    }
+
+    // Release cars whose human controller was kicked / removed from the roster.
+    for (const existingId of Array.from(this.remoteInputsByPlayer.keys())) {
+      if (!activeIds.has(existingId)) {
+        const boundCarId = this.carIdByPlayer.get(existingId);
+        if (boundCarId && this.playerByCarId.get(boundCarId) === existingId) {
+          this.playerByCarId.delete(boundCarId);
+        }
+        this.carIdByPlayer.delete(existingId);
+        this.remoteInputsByPlayer.delete(existingId);
+      }
+    }
+
+    if (this.showInputMonitor) {
+      this.pushHudSnapshot();
+    }
+  }
+
+  /** Looks up the sender's RemoteInputSource strictly by playerId and applies the packet. */
+  applyRemoteControllerInput(playerId: string, packet: ControllerInputPacket): boolean {
+    const source = this.remoteInputsByPlayer.get(playerId);
+    if (!source) return false;
+    return source.applyPacket(packet);
+  }
+
+  toggleInputMonitor(): void {
+    this.showInputMonitor = !this.showInputMonitor;
+    this.pushHudSnapshot();
+  }
+
+  getInputMonitorRows(): InputMonitorRow[] {
+    return GameEngine.SLOT_CAR_IDS.map((carId, slot) => {
+      const driverCfg = CONFIG.drivers.find((d) => d.id === carId);
+      const playerId = this.playerByCarId.get(carId) ?? null;
+      const source = playerId ? this.remoteInputsByPlayer.get(playerId) : undefined;
+      if (!source) {
+        return {
+          slot,
+          playerId: null,
+          name: null,
+          carId,
+          carCode: driverCfg?.code ?? carId.toUpperCase(),
+          connectionState: 'empty',
+          humanControlled: slot === 0,
+          latencyMs: null,
+          lastSeq: -1,
+          steer: 0,
+          throttle: 0,
+          brake: 0,
+          handbrake: false,
+          boost: false,
+        };
+      }
+      const raw = source.getRawValues();
+      return {
+        slot,
+        playerId: source.playerId,
+        name: source.name,
+        carId,
+        carCode: driverCfg?.code ?? carId.toUpperCase(),
+        connectionState: source.connected ? 'connected' : 'disconnected',
+        humanControlled: true,
+        latencyMs: source.latencyMs,
+        lastSeq: source.lastSeq,
+        steer: raw.steer,
+        throttle: raw.throttle,
+        brake: raw.brake,
+        handbrake: raw.handbrake,
+        boost: raw.boost,
+      };
+    });
+  }
+
+  /** Returns live telemetry specifically for the car bound to the given controller playerId. */
+  getCarStatusForPlayer(playerId: string): ControllerStatusPayload | null {
+    const carId = this.carIdByPlayer.get(playerId);
+    if (!carId) return null;
+    const car = this.cars.find((c) => c.config.id === carId);
+    if (!car) return null;
+    const standings =
+      this.phase === 'finished' ? this.race.finishedSnapshot : this.cachedStandings;
+    const standing = standings.find((s) => s.id === carId);
+    return {
+      speedKmh: Math.round(Math.abs(car.physics.forwardSpeed) * 3.6),
+      gear: car.physics.gear,
+      pos: standing?.position ?? 1,
+      lap: Math.min(this.race.totalLaps, car.lapTimes.length + 1),
+      totalLaps: this.race.totalLaps,
+      fuel: Math.round(car.fuel),
+      tyre: Math.round(car.tyreWear),
+      boost: Math.round(car.physics.boostEnergy * 100),
+      phase: this.phase,
+    };
   }
 
   setGraphicsQuality(quality: GraphicsQuality): void {
@@ -938,6 +1077,9 @@ export class GameEngine {
     if (edges.toggleAiDebug) {
       this.toggleAiDebug();
     }
+    if (edges.toggleInputMonitor) {
+      this.toggleInputMonitor();
+    }
     if (edges.boxPit && (this.phase === 'racing' || this.phase === 'countdown')) {
       this.togglePitRequest();
     }
@@ -995,7 +1137,8 @@ export class GameEngine {
     this.renderFrame();
 
     this.hudTimer += dt;
-    if (this.hudTimer >= 1 / CONFIG.hudUpdateHz) {
+    const hudInterval = this.showInputMonitor ? 1 / 20 : 1 / CONFIG.hudUpdateHz;
+    if (this.hudTimer >= hudInterval) {
       this.hudTimer = 0;
       this.pushHudSnapshot();
     }
@@ -1033,9 +1176,19 @@ export class GameEngine {
       if (this.phase === 'racing' || this.phase === 'countdown' || this.phase === 'finished') {
         for (const car of this.cars) {
           const info = this.track.getTrackInfo(car.physics.x, car.physics.z, car.physics.trackT);
+          const boundPlayerId = this.playerByCarId.get(car.config.id);
+          const remoteSource = boundPlayerId ? this.remoteInputsByPlayer.get(boundPlayerId) : undefined;
+          const isHumanControlled = Boolean(remoteSource) || car.config.isPlayer;
 
           if (this.phase === 'racing') {
-            updateCarPitStop(car, fixedDt, this.weather.trackWetness, this.race.totalLaps, this.race.emitToast);
+            updateCarPitStop(
+              car,
+              fixedDt,
+              this.weather.trackWetness,
+              this.race.totalLaps,
+              this.race.emitToast,
+              isHumanControlled
+            );
           }
 
           const carLocked = controlsLocked || car.pitTimer > 0;
@@ -1043,7 +1196,7 @@ export class GameEngine {
           const tyrePace = getTyrePaceMultiplier(car.tyreCompound, car.tyreWear, this.weather.trackWetness);
           const fuelPace = getFuelPaceFactor(car.fuel);
 
-          if (car.config.isPlayer) {
+          if (isHumanControlled) {
             if (this.phase === 'finished') {
               const ai = this.aiDriver.computeInput(
                 car,
@@ -1071,7 +1224,8 @@ export class GameEngine {
               this.aeroAssistScratch.drsActive = this.playerAeroScratch.drsAvailable;
               this.aeroAssistScratch.gripMultiplier = tyreGrip;
               this.aeroAssistScratch.wetDragBonus = this.weather.trackWetness;
-              const activeInput = this.remotePlayerInput ?? playerInput;
+              // Bound human slots NEVER fall back to AI; disconnected slot outputs neutral idle.
+              const activeInput = remoteSource ? remoteSource.readState() : playerInput;
               stepVehiclePhysics(
                 car.physics,
                 activeInput,
@@ -1388,6 +1542,8 @@ export class GameEngine {
       results: this.race.finishedSnapshot,
       loggedCollisionCount: this.collisions.log.length,
       perf,
+      inputMonitorVisible: this.showInputMonitor,
+      inputMonitorRows: this.showInputMonitor ? this.getInputMonitorRows() : [],
     });
   }
 

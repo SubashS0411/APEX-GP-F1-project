@@ -59,7 +59,7 @@ export function PartyLobbyModal({
   const baseLanUrl =
     lanInfo && lanInfo.urls.length > 0
       ? lanInfo.urls[selectedUrlIndex] ?? lanInfo.urls[0]
-      : lanInfo?.primaryUrl ?? null;
+      : null;
 
   const joinUrl =
     baseLanUrl && roomCode
@@ -219,7 +219,7 @@ export function PartyLobbyModal({
                     <Wifi className="w-3.5 h-3.5 text-[#00E5FF]" />
                     Connected Controllers ({connectedCount}/4)
                   </span>
-                  <span className="text-[10px] text-slate-400">Slot P1 drives the player car</span>
+                  <span className="text-[10px] text-slate-400">Slots P1–P4 each drive their own car</span>
                 </div>
 
                 <div className="space-y-2">

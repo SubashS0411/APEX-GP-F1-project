@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import WebSocket from 'ws';
 import { loadOrCreateCertificate } from '../../../server/cert.mjs';
 import { attachRelayServer, ROOM_CODE_ALPHABET } from '../../../server/relay.mjs';
+import { RemoteInputSource } from '../input/RemoteInputSource';
 import { clampInputPacket, computeBackoffMs, normalizeRoomCode } from './protocol';
 
 function waitMessage(ws: WebSocket, predicate: (msg: Record<string, unknown>) => boolean, timeoutMs = 2500): Promise<Record<string, unknown>> {
@@ -158,6 +159,11 @@ test('HTTPS WebSocket relay handles rooms, 4-player cap, clamping, stale seq dro
     rejoin.send(JSON.stringify({ type: 'join', room, name: 'P3-Rejoin', playerId: 'ctrl_2' }));
     const rejoinReq = await rejoinReqP;
     assert.equal(rejoinReq.previousSlot, 2);
+
+    // Server must reject host attempting to assign an already-taken slot (slot 0) to ctrl_2
+    const dupSlotRejP = waitMessage(rejoin, (m) => m.type === 'rejected');
+    host.send(JSON.stringify({ type: 'join_response', playerId: 'ctrl_2', accepted: true, slot: 0 }));
+    assert.equal((await dupSlotRejP).reason, 'slot_in_use');
   } finally {
     for (const s of sockets) {
       if (s.readyState === WebSocket.OPEN || s.readyState === WebSocket.CONNECTING) {
@@ -167,4 +173,32 @@ test('HTTPS WebSocket relay handles rooms, 4-player cap, clamping, stale seq dro
     await relay.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('RemoteInputSource isolates stale seq per player, clears on disconnect, and resets seq on rejoin', () => {
+  const s0 = new RemoteInputSource('p_zero', 0, 'Left', true, 12);
+  const s1 = new RemoteInputSource('p_one', 1, 'Right', true, 18);
+
+  // Advance s0 to seq 50; s1 starting at seq 1 must still be accepted independently
+  assert.equal(s0.applyPacket({ seq: 50, steer: 1, throttle: 0, brake: 0, handbrake: false, boost: false }), true);
+  assert.equal(s1.applyPacket({ seq: 1, steer: -1, throttle: 0.5, brake: 0, handbrake: false, boost: true }), true);
+
+  // Stale seq on s0 is ignored without affecting s1
+  assert.equal(s0.applyPacket({ seq: 49, steer: -1, throttle: 1, brake: 1, handbrake: true, boost: true }), false);
+  assert.equal(s0.readState().steerValue, 1);
+  assert.equal(s1.readState().steerValue, -1);
+  assert.equal(s1.readState().boost, true);
+
+  // Disconnect clears held inputs so car never stays stuck at full throttle
+  s1.updateMember(1, 'Right', false, null);
+  assert.equal(s1.readState().throttleValue, 0);
+  assert.equal(s1.readState().steerValue, 0);
+  assert.equal(s1.readState().boost, false);
+  assert.equal(s1.applyPacket({ seq: 2, steer: 1, throttle: 1, brake: 0, handbrake: false, boost: false }), false);
+
+  // Rejoin resets seq counter so fresh packets starting at seq=1 work again
+  s1.updateMember(1, 'Right', true, 15);
+  assert.equal(s1.lastSeq, -1);
+  assert.equal(s1.applyPacket({ seq: 1, steer: 0, throttle: 1, brake: 0, handbrake: false, boost: false }), true);
+  assert.equal(s1.readState().throttleValue, 1);
 });

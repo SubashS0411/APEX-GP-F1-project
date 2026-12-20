@@ -241,18 +241,55 @@ export class HostTransport extends BaseWsTransport {
       case 'host_reconnected': {
         if (Array.isArray(msg.controllers)) {
           this.members.clear();
+          const usedSlots = new Set<number>();
+          const pending: { playerId: string; name: string; connected: boolean }[] = [];
           for (const raw of msg.controllers) {
             if (!raw || typeof raw !== 'object') continue;
             const c = raw as Record<string, unknown>;
-            if (typeof c.playerId === 'string' && typeof c.slot === 'number') {
-              this.members.set(c.playerId, {
+            if (typeof c.playerId !== 'string') continue;
+            if (c.accepted === true && typeof c.slot === 'number') {
+              const slot =
+                Number.isInteger(c.slot) && c.slot >= 0 && c.slot < MAX_PARTY_PLAYERS && !usedSlots.has(c.slot)
+                  ? c.slot
+                  : null;
+              if (slot !== null) {
+                usedSlots.add(slot);
+                this.members.set(c.playerId, {
+                  playerId: c.playerId,
+                  name: typeof c.name === 'string' ? c.name : 'Driver',
+                  slot,
+                  connected: Boolean(c.connected),
+                  latencyMs: typeof c.latencyMs === 'number' ? c.latencyMs : null,
+                });
+              } else if (c.connected === true) {
+                pending.push({
+                  playerId: c.playerId,
+                  name: typeof c.name === 'string' ? c.name.slice(0, 16) : 'Driver',
+                  connected: true,
+                });
+              }
+            } else if (c.connected === true) {
+              pending.push({
                 playerId: c.playerId,
-                name: typeof c.name === 'string' ? c.name : 'Driver',
-                slot: c.slot,
-                connected: Boolean(c.connected),
-                latencyMs: typeof c.latencyMs === 'number' ? c.latencyMs : null,
+                name: typeof c.name === 'string' ? c.name.slice(0, 16) : 'Driver',
+                connected: true,
               });
             }
+          }
+          for (const p of pending) {
+            const slot = this.findFreeSlot();
+            if (slot === null) {
+              this.sendJson({ type: 'join_response', playerId: p.playerId, accepted: false, reason: 'room_full' });
+              continue;
+            }
+            this.members.set(p.playerId, {
+              playerId: p.playerId,
+              name: p.name,
+              slot,
+              connected: true,
+              latencyMs: null,
+            });
+            this.sendJson({ type: 'join_response', playerId: p.playerId, accepted: true, slot });
           }
           this.emitMembers();
         }

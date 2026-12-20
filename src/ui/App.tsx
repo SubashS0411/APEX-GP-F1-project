@@ -8,6 +8,7 @@ import type { DifficultyLevel, GraphicsQuality, GridPreference, HudSnapshot, Tim
 import { ControllerScreen } from './ControllerScreen';
 import { FinishScreen } from './FinishScreen';
 import { HUD } from './HUD';
+import { InputMonitorOverlay } from './InputMonitorOverlay';
 import { IntroScreen } from './IntroScreen';
 import { LoadingScreen } from './LoadingScreen';
 import { PartyLobbyModal } from './PartyLobbyModal';
@@ -83,6 +84,8 @@ const INITIAL_HUD: HudSnapshot = {
     showOverlay: false,
     suggestLowerQuality: false,
   },
+  inputMonitorVisible: false,
+  inputMonitorRows: [],
 };
 
 function isControllerRole(): boolean {
@@ -125,16 +128,16 @@ function HostGameApp() {
       if (snapshot.loadingProgress >= 1 && engine.getTrackPoints().length > 0) {
         setTrackPoints((prev) => (prev.length > 0 ? prev : engine.getTrackPoints()));
       }
-      // Forward newly raised race toasts as one-shot controller events
-      const latestToast = snapshot.toasts[snapshot.toasts.length - 1];
+      // Forward newly raised player-0 race toasts strictly to slot 0's connected controller.
+      // RaceManager.emitToast unshifts new entries to index 0.
+      const latestToast = snapshot.toasts[0];
       if (latestToast && latestToast.id > lastToastIdRef.current) {
         lastToastIdRef.current = latestToast.id;
         const tr = hostTransportRef.current;
         if (tr) {
-          for (const m of tr.getMembers()) {
-            if (m.connected) {
-              tr.sendEvent(m.playerId, 'toast', latestToast.text);
-            }
+          const p1 = tr.getMembers().find((m) => m.slot === 0 && m.connected);
+          if (p1) {
+            tr.sendEvent(p1.playerId, 'toast', latestToast.text);
           }
         }
       }
@@ -149,28 +152,19 @@ function HostGameApp() {
     };
   }, []);
 
-  // 10 Hz host status relay to connected phone controllers
+  // 10 Hz host status relay: send each controller strictly its own bound car telemetry
   useEffect(() => {
     const id = setInterval(() => {
       const tr = hostTransportRef.current;
-      if (!tr || tr.state !== 'connected') return;
+      const engine = engineRef.current;
+      if (!tr || !engine || tr.state !== 'connected') return;
       const members = tr.getMembers();
       if (members.length === 0) return;
-      const snap = hudRef.current;
-      const statusPayload = {
-        speedKmh: Math.round(snap.speedKmh),
-        gear: snap.gear,
-        pos: snap.position,
-        lap: snap.lap,
-        totalLaps: snap.totalLaps,
-        fuel: Math.round(snap.fuel),
-        tyre: Math.round(snap.tyreWear),
-        boost: Math.round(snap.boostEnergy * 100),
-        phase: snap.phase,
-      };
       for (const m of members) {
-        if (m.connected) {
-          tr.sendStatus(m.playerId, statusPayload);
+        if (!m.connected) continue;
+        const carStatus = engine.getCarStatusForPlayer(m.playerId);
+        if (carStatus) {
+          tr.sendStatus(m.playerId, carStatus);
         }
       }
     }, 100);
@@ -198,24 +192,10 @@ function HostGameApp() {
       },
       onControllersChange: (members) => {
         setPartyMembers(members);
-        const p1 = members.find((m) => m.slot === 0 && m.connected);
-        if (!p1) {
-          engineRef.current?.setRemoteControllerInput(null);
-        }
+        engineRef.current?.syncRemoteControllers(members);
       },
-      onInput: (_playerId, slot, pkt) => {
-        if (slot !== 0) return;
-        engineRef.current?.setRemoteControllerInput({
-          left: pkt.steer > 0.15,
-          right: pkt.steer < -0.15,
-          throttle: pkt.throttle > 0.15,
-          brake: pkt.brake > 0.15,
-          handbrake: pkt.handbrake,
-          boost: pkt.boost,
-          steerValue: pkt.steer,
-          throttleValue: pkt.throttle,
-          brakeValue: pkt.brake,
-        });
+      onInput: (playerId, _slot, pkt) => {
+        engineRef.current?.applyRemoteControllerInput(playerId, pkt);
       },
     });
     tr.onStateChange((st) => setPartyState(st));
@@ -341,6 +321,13 @@ function HostGameApp() {
           loggedCollisionCount={hud.loggedCollisionCount}
           onRaceAgain={handleRestart}
           onMainMenu={handleMainMenu}
+        />
+      )}
+
+      {hud.inputMonitorVisible && (
+        <InputMonitorOverlay
+          rows={hud.inputMonitorRows}
+          onClose={() => engineRef.current?.toggleInputMonitor()}
         />
       )}
     </div>

@@ -59,6 +59,23 @@ export interface PerfStats {
   suggestLowerQuality: boolean;
 }
 
+export interface InputMonitorRow {
+  slot: number;
+  playerId: string | null;
+  name: string | null;
+  carId: string;
+  carCode: string;
+  connectionState: 'empty' | 'connected' | 'disconnected';
+  humanControlled: boolean;
+  latencyMs: number | null;
+  lastSeq: number;
+  steer: number;
+  throttle: number;
+  brake: number;
+  handbrake: boolean;
+  boost: boolean;
+}
+
 export interface TrackSample {
   t: number;
   x: number;
@@ -213,6 +230,8 @@ export interface HudSnapshot {
   results: StandingEntry[];
   loggedCollisionCount: number;
   perf: PerfStats;
+  inputMonitorVisible: boolean;
+  inputMonitorRows: InputMonitorRow[];
 }
 
 export interface InputState {
@@ -236,6 +255,7 @@ export interface EdgeInputs {
   start: boolean;
   togglePerf: boolean;
   toggleAiDebug: boolean;
+  toggleInputMonitor: boolean;
   boxPit: boolean;
   cycleTyre: boolean;
 }

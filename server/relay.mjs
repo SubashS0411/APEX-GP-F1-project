@@ -76,11 +76,23 @@ export function attachRelayServer(httpsServer, options = {}) {
   const rooms = new Map();
   /** @type {WeakMap<WebSocket, any>} */
   const metaMap = new WeakMap();
+  let nextConnNum = 1;
+
+  function logRelay(event, fields = {}) {
+    const room = fields.room ?? '-';
+    const playerId = fields.playerId ?? '-';
+    const slot = fields.slot !== undefined && fields.slot !== null ? fields.slot : '-';
+    const connId = fields.connId ?? '-';
+    const extra = fields.reason ? ` reason=${fields.reason}` : '';
+    const extraRejoin = fields.rejoin ? ' rejoin=true' : '';
+    console.info(`[relay] ${event} room=${room} playerId=${playerId} slot=${slot} connId=${connId}${extraRejoin}${extra}`);
+  }
 
   function getMeta(ws) {
     let m = metaMap.get(ws);
     if (!m) {
       m = {
+        connId: `c${nextConnNum++}`,
         role: null, // 'host' | 'controller'
         roomCode: null,
         playerId: null,
@@ -121,8 +133,9 @@ export function attachRelayServer(httpsServer, options = {}) {
     }
     for (const c of room.controllers.values()) {
       if (c.ws) {
-        safeSend(c.ws, { type: notifyReason, room: room.code });
         const cm = getMeta(c.ws);
+        logRelay('leave', { room: room.code, playerId: c.playerId, slot: c.slot, connId: cm.connId, reason: notifyReason });
+        safeSend(c.ws, { type: notifyReason, room: room.code });
         cm.roomCode = null;
         cm.role = null;
       }
@@ -212,6 +225,7 @@ export function attachRelayServer(httpsServer, options = {}) {
         meta.role = 'host';
         meta.roomCode = code;
         meta.playerId = null;
+        logRelay('room_created', { room: code, connId: meta.connId });
         safeSend(ws, { type: 'room_created', room: code, hostToken });
         return;
       }
@@ -252,16 +266,19 @@ export function attachRelayServer(httpsServer, options = {}) {
       case 'join': {
         const code = typeof msg.room === 'string' ? msg.room.trim().toUpperCase() : '';
         if (!ROOM_CODE_RE.test(code)) {
+          logRelay('reject', { room: code || '-', playerId: msg.playerId, connId: meta.connId, reason: 'invalid_room_code' });
           safeSend(ws, { type: 'rejected', reason: 'invalid_room_code' });
           return;
         }
         const room = rooms.get(code);
         if (!room) {
+          logRelay('reject', { room: code, playerId: msg.playerId, connId: meta.connId, reason: 'room_not_found' });
           safeSend(ws, { type: 'rejected', reason: 'room_not_found' });
           return;
         }
         const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
         if (!PLAYER_ID_RE.test(playerId)) {
+          logRelay('reject', { room: code, playerId: playerId || '-', connId: meta.connId, reason: 'invalid_player_id' });
           safeSend(ws, { type: 'rejected', reason: 'invalid_player_id' });
           return;
         }
@@ -269,6 +286,7 @@ export function attachRelayServer(httpsServer, options = {}) {
         const existing = room.controllers.get(playerId);
 
         if (!existing && countRoomPlayers(room) >= MAX_PLAYERS_PER_ROOM) {
+          logRelay('reject', { room: code, playerId, connId: meta.connId, reason: 'room_full' });
           safeSend(ws, { type: 'rejected', reason: 'room_full' });
           return;
         }
@@ -276,6 +294,8 @@ export function attachRelayServer(httpsServer, options = {}) {
         const isRejoin = !!existing;
         if (existing) {
           if (existing.ws && existing.ws !== ws && existing.ws.readyState === WebSocket.OPEN) {
+            const oldMeta = getMeta(existing.ws);
+            logRelay('leave', { room: code, playerId, slot: existing.slot, connId: oldMeta.connId, reason: 'replaced_by_rejoin' });
             existing.ws.close(1000, 'Replaced by rejoin');
           }
           existing.ws = ws;
@@ -296,6 +316,14 @@ export function attachRelayServer(httpsServer, options = {}) {
         meta.role = 'controller';
         meta.roomCode = code;
         meta.playerId = playerId;
+
+        logRelay('join_request', {
+          room: code,
+          playerId,
+          slot: existing?.slot ?? null,
+          connId: meta.connId,
+          rejoin: isRejoin,
+        });
 
         if (!room.hostWs || room.hostWs.readyState !== WebSocket.OPEN) {
           safeSend(ws, { type: 'host_disconnected', room: code, graceSeconds: Math.round(hostGraceMs / 1000) });
@@ -321,13 +349,30 @@ export function attachRelayServer(httpsServer, options = {}) {
         const entry = room.controllers.get(playerId);
         if (!entry) return;
 
+        const targetConnId = entry.ws ? getMeta(entry.ws).connId : '-';
         if (msg.accepted === true) {
           const slot = Number.isInteger(msg.slot) ? Math.max(0, Math.min(MAX_PLAYERS_PER_ROOM - 1, msg.slot)) : 0;
+          // Enforce unique slot invariant across distinct players in the same room.
+          let slotTakenBy = null;
+          for (const other of room.controllers.values()) {
+            if (other.playerId !== playerId && other.accepted && other.slot === slot) {
+              slotTakenBy = other.playerId;
+              break;
+            }
+          }
+          if (slotTakenBy !== null) {
+            logRelay('reject', { room: room.code, playerId, slot, connId: targetConnId, reason: `slot_in_use_by_${slotTakenBy}` });
+            safeSend(entry.ws, { type: 'rejected', reason: 'slot_in_use' });
+            room.controllers.delete(playerId);
+            return;
+          }
           entry.slot = slot;
           entry.accepted = true;
+          logRelay('join_accepted', { room: room.code, playerId, slot, connId: targetConnId });
           safeSend(entry.ws, { type: 'accepted', room: room.code, playerId, slot, name: entry.name });
         } else {
           const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 64) : 'rejected_by_host';
+          logRelay('reject', { room: room.code, playerId, slot: entry.slot, connId: targetConnId, reason });
           safeSend(entry.ws, { type: 'rejected', reason });
           room.controllers.delete(playerId);
         }
@@ -341,6 +386,8 @@ export function attachRelayServer(httpsServer, options = {}) {
         const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
         const entry = room.controllers.get(playerId);
         if (!entry) return;
+        const targetConnId = entry.ws ? getMeta(entry.ws).connId : '-';
+        logRelay('leave', { room: room.code, playerId, slot: entry.slot, connId: targetConnId, reason: 'kicked' });
         safeSend(entry.ws, { type: 'kicked', room: room.code });
         if (entry.ws) {
           const cm = getMeta(entry.ws);
@@ -440,7 +487,15 @@ export function attachRelayServer(httpsServer, options = {}) {
 
     if (meta.role === 'host' && room.hostWs === ws) {
       room.hostWs = null;
-      if (room.controllers.size === 0) {
+      logRelay('leave', { room: room.code, connId: meta.connId, reason: 'host_disconnect' });
+      let hasConnectedController = false;
+      for (const c of room.controllers.values()) {
+        if (c.ws && c.ws.readyState === WebSocket.OPEN) {
+          hasConnectedController = true;
+          break;
+        }
+      }
+      if (!hasConnectedController) {
         destroyRoom(room);
         return;
       }
@@ -462,6 +517,7 @@ export function attachRelayServer(httpsServer, options = {}) {
       const entry = room.controllers.get(meta.playerId);
       if (entry && entry.ws === ws) {
         entry.ws = null;
+        logRelay('leave', { room: room.code, playerId: entry.playerId, slot: entry.slot, connId: meta.connId, reason: 'controller_disconnect' });
         if (room.hostWs && room.hostWs.readyState === WebSocket.OPEN) {
           safeSend(room.hostWs, {
             type: 'controller_disconnected',

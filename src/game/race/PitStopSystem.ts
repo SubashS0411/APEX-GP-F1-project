@@ -60,7 +60,8 @@ export function updateCarPitStop(
   dt: number,
   trackWetness: number,
   totalLaps: number,
-  emitToast?: (text: string, subtext: string | undefined, tone: RaceToast['tone']) => void
+  emitToast?: (text: string, subtext: string | undefined, tone: RaceToast['tone']) => void,
+  isHumanControlled = car.config.isPlayer
 ): void {
   // Currently serving stationary pit service
   if (car.pitTimer > 0) {
@@ -90,15 +91,15 @@ export function updateCarPitStop(
     return;
   }
 
-  if (!car.config.isPlayer) {
+  if (!isHumanControlled) {
     evaluateAiPitRequest(car, trackWetness, totalLaps);
   }
 
   if (!car.pitRequested) return;
   if (!isInPitWindow(car.physics.trackT)) return;
 
-  // Player pits seamlessly inside the pit window (auto-enters at pit speed or <= 220 km/h)
-  const canEnter = car.config.isPlayer ? car.physics.speed <= 64 : true;
+  // Human-controlled cars pit seamlessly inside the pit window (<= 220 km/h)
+  const canEnter = isHumanControlled ? car.physics.speed <= 64 : true;
   if (canEnter) {
     car.pitTimer = PIT_STOP_DURATION;
     car.physics.vx = 0;

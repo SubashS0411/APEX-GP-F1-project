@@ -8,6 +8,7 @@ const PREVENT_DEFAULT_CODES = new Set([
   'Space',
   'F3',
   'F4',
+  'F5',
 ]);
 
 /**
@@ -24,6 +25,7 @@ export class InputManager {
     start: false,
     togglePerf: false,
     toggleAiDebug: false,
+    toggleInputMonitor: false,
     boxPit: false,
     cycleTyre: false,
   };
@@ -51,6 +53,8 @@ export class InputManager {
         this.queuedEdges.togglePerf = true;
       } else if (code === 'F4') {
         this.queuedEdges.toggleAiDebug = true;
+      } else if (code === 'F5') {
+        this.queuedEdges.toggleInputMonitor = true;
       } else if (code === 'KeyB') {
         this.queuedEdges.boxPit = true;
       } else if (code === 'KeyT') {
@@ -103,6 +107,7 @@ export class InputManager {
     this.queuedEdges.start = false;
     this.queuedEdges.togglePerf = false;
     this.queuedEdges.toggleAiDebug = false;
+    this.queuedEdges.toggleInputMonitor = false;
     this.queuedEdges.boxPit = false;
     this.queuedEdges.cycleTyre = false;
   }
@@ -116,6 +121,7 @@ export class InputManager {
     this.queuedEdges.start = false;
     this.queuedEdges.togglePerf = false;
     this.queuedEdges.toggleAiDebug = false;
+    this.queuedEdges.toggleInputMonitor = false;
     this.queuedEdges.boxPit = false;
     this.queuedEdges.cycleTyre = false;
     return out;
