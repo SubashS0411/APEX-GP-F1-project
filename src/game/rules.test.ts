@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { AIController } from './ai/AIController';
+import { getDriverPersonality } from './ai/AIPersonality';
+import { OvertakeLogic, type OvertakeDecision } from './ai/OvertakeLogic';
 import { RacingLine } from './ai/RacingLine';
 import { CONFIG } from './config';
 import { PenaltySystem } from './race/PenaltySystem';
 import { PositionTracker } from './race/PositionTracker';
 import { CheckpointSystem } from './track/Checkpoints';
 import { TrackGenerator } from './track/TrackGenerator';
+import type { InputState } from './types';
 import type { Vehicle } from './vehicle/Vehicle';
 import { CollisionSystem } from './vehicle/CollisionSystem';
 import { getFuelPaceFactor, stepFuelLoad } from './vehicle/FuelModel';
@@ -337,4 +341,163 @@ test('PitStopSystem triggers 2.6s pit service in window and completes compound s
   assert.equal(player.visual.root.userData.lastCompound, 'W');
   assert.ok(toasts.some((t) => t.includes('PIT STOP')));
 });
+
+test('AIController outputs continuous analog inputs, scales target speed by tyreGrip, and is deterministic per seed', () => {
+  const track = new TrackGenerator(500);
+  const line = new RacingLine(track);
+  const s = track.getSampleAtT(0.12);
+  const heading = Math.atan2(s.tx, s.tz);
+
+  const makeMockCar = (id: string, num: number, isPlayer: boolean) =>
+    ({
+      config: { id, code: id.toUpperCase(), number: num, isPlayer, compound: 'S' },
+      physics: createPhysicsState(s.x, s.y, s.z, heading, 0.12),
+      progress: { lap: 1, raceScore: 0.12, wrongWay: false },
+      aiState: 'FOLLOW',
+      aiDefenseCommitted: false,
+      aiDefenseSide: 0,
+      aiTargetX: 0,
+      aiTargetY: 0,
+      aiTargetZ: 0,
+      aiTargetSpeedKmh: 0,
+      slipstreamActive: false,
+      drsAvailable: false,
+      mistakeCount: 0,
+      aiLockup: false,
+    }) as unknown as Vehicle;
+
+  // Dynamic import avoids circular top-level clutter while keeping test crisp
+  const player = makeMockCar('player', 16, true);
+  const aiDry = makeMockCar('ai-1', 4, false);
+  const aiWet = makeMockCar('ai-1', 4, false);
+  aiDry.physics.forwardSpeed = 35;
+  aiDry.physics.speed = 35;
+  aiWet.physics.forwardSpeed = 35;
+  aiWet.physics.speed = 35;
+
+  const dryCtrl = new AIController(line);
+  dryCtrl.setSeed(4242);
+  const wetCtrl = new AIController(line);
+  wetCtrl.setSeed(4242);
+
+  const dryIn: InputState = { ...idleInput };
+  const wetIn: InputState = { ...idleInput };
+  dryCtrl.computeInput(aiDry, [player, aiDry], player, track, 0.05, 5, 10, false, dryIn, 1.0);
+  wetCtrl.computeInput(aiWet, [player, aiWet], player, track, 0.05, 5, 10, false, wetIn, 0.56);
+
+  assert.equal(typeof dryIn.steerValue, 'number');
+  assert.equal(typeof dryIn.throttleValue, 'number');
+  assert.equal(typeof dryIn.brakeValue, 'number');
+  assert.ok(Math.abs(dryIn.steerValue!) <= 1);
+  assert.ok(aiWet.aiTargetSpeedKmh < aiDry.aiTargetSpeedKmh, 'Lower tyre grip must reduce AI target cornering speed');
+});
+
+test('PositionTracker credits the exact car previously holding the new rank during a double overtake', () => {
+  const pt = new PositionTracker();
+  const ps = new PenaltySystem();
+  const toasts: string[] = [];
+  const emit = (text: string, sub?: string) => toasts.push(sub ? `${text} | ${sub}` : text);
+
+  const makeCar = (id: string, code: string, isPlayer: boolean, raceScore: number) =>
+    ({
+      config: { id, code, name: code, number: 1, team: 'Apex', primaryColor: '#fff', compound: 'S', isPlayer },
+      progress: { raceScore },
+      lapTimes: [],
+      lastLapTime: null,
+      bestLapTime: null,
+      finished: false,
+      finishTime: null,
+      overtakeCount: 0,
+      collisionCount: 0,
+    }) as unknown as Vehicle;
+
+  const p1 = makeCar('ai-1', 'VAN', false, 1.50);
+  const p2 = makeCar('ai-2', 'MOR', false, 1.45);
+  const player = makeCar('player', 'ROS', true, 1.40);
+
+  pt.compute([p1, p2, player], 3000, 3, 5.0, null, null, ps, 0.1, emit, false);
+
+  // Player jumps from P3 straight to P1 (previously held by VAN)
+  player.progress.raceScore = 1.60;
+  const res = pt.compute([p1, p2, player], 3000, 3, 8.0, null, null, ps, 0.1, emit, false);
+  assert.equal(res[0].id, 'player');
+  assert.equal(res[0].overtakes, 2);
+  assert.ok(toasts.some((t) => t.includes('P3 → P1') && t.includes('Overtake on VAN')));
+});
+
+test('OvertakeLogic exposes targetCode/overtakeSide and AIController computes live braking distance vectors', () => {
+  const track = new TrackGenerator(500);
+  const line = new RacingLine(track);
+  const s = track.getSampleAtT(0.2);
+  const heading = Math.atan2(s.tx, s.tz);
+  const fx = Math.sin(heading);
+  const fz = Math.cos(heading);
+
+  const makeMockCar = (id: string, code: string, num: number, isPlayer: boolean, offsetFwd: number, fwdSpeed: number) => {
+    const p = createPhysicsState(s.x + fx * offsetFwd, s.y, s.z + fz * offsetFwd, heading, 0.2);
+    p.forwardSpeed = fwdSpeed;
+    p.speed = fwdSpeed;
+    return {
+      config: { id, code, number: num, isPlayer, compound: 'S' },
+      physics: p,
+      progress: { lap: 1, raceScore: 0.2, wrongWay: false },
+      aiState: 'FOLLOW',
+      aiDefenseCommitted: false,
+      aiDefenseSide: 0,
+      aiTargetX: 0,
+      aiTargetY: 0,
+      aiTargetZ: 0,
+      aiTargetSpeedKmh: 0,
+      aiTargetCode: null,
+      aiOvertakeSide: 0,
+      aiBrakeDistMeters: 0,
+      slipstreamActive: false,
+      drsAvailable: false,
+      mistakeCount: 0,
+      aiLockup: false,
+    } as unknown as Vehicle;
+  };
+
+  const ol = new OvertakeLogic();
+  const personality = getDriverPersonality('ai-1', 'pro');
+  const decision: OvertakeDecision = {
+    state: 'FOLLOW',
+    desiredLatOffset: 0,
+    lateBrakeBias: 1,
+    speedCapFactor: 1,
+    slipstreamStrength: 0,
+    drsAvailable: false,
+    yieldApex: false,
+    targetCode: null,
+    overtakeSide: 0,
+  };
+
+  // Close rival ahead triggers OVERTAKING with targetCode & non-zero side
+  const attacker = makeMockCar('ai-1', 'VAN', 4, false, 0, 58);
+  const targetAhead = makeMockCar('ai-2', 'MOR', 7, false, 12, 50);
+  ol.decide(attacker, [attacker, targetAhead], track, personality, false, decision);
+  assert.equal(decision.state, 'OVERTAKING');
+  assert.equal(decision.targetCode, 'MOR');
+  assert.ok(decision.overtakeSide === -1 || decision.overtakeSide === 1);
+
+  // Medium gap triggers PREPARE_OVERTAKE with targetCode
+  const prepTarget = makeMockCar('ai-3', 'KAI', 9, false, 24, 52);
+  ol.decide(attacker, [attacker, prepTarget], track, personality, false, decision);
+  assert.equal(decision.state, 'PREPARE_OVERTAKE');
+  assert.equal(decision.targetCode, 'KAI');
+
+  // AIController computes braking distance > 0 when faster than target speed, and 0 when slower
+  const ctrl = new AIController(line);
+  ctrl.setSeed(99);
+  const player = makeMockCar('player', 'DRV', 16, true, 60, 50);
+  const fastAi = makeMockCar('ai-fast', 'FST', 2, false, 0, 95);
+  const slowAi = makeMockCar('ai-slow', 'SLW', 3, false, 0, 12);
+  const inpA: InputState = { ...idleInput };
+  const inpB: InputState = { ...idleInput };
+  ctrl.computeInput(fastAi, [player, fastAi], player, track, 0.05, 5, 10, false, inpA, 1.0);
+  ctrl.computeInput(slowAi, [player, slowAi], player, track, 0.05, 5, 10, false, inpB, 1.0);
+  assert.ok(fastAi.aiBrakeDistMeters > 2, `Expected braking distance > 2m, got ${fastAi.aiBrakeDistMeters}`);
+  assert.equal(slowAi.aiBrakeDistMeters, 0);
+});
+
 

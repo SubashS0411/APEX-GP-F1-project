@@ -220,6 +220,7 @@ export class GameEngine {
   private accumulator = 0;
   private elapsedSeconds = 0;
   private hudTimer = 0;
+  private standingsTimer = 0;
   private skidEmitTimer = 0;
   private cachedStandings: StandingEntry[] = [];
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
@@ -531,6 +532,7 @@ export class GameEngine {
     this.race.reset();
     this.telemetryHistory = [];
     this.accumulator = 0;
+    this.standingsTimer = 0;
     this.updateGantryLights(0);
     this.cachedStandings = this.race.computeStandings(this.cars, this.track.totalLength, 0);
   }
@@ -1044,7 +1046,8 @@ export class GameEngine {
                 fixedDt,
                 this.elapsedSeconds,
                 this.race.totalRaceTime,
-                true
+                true,
+                tyreGrip
               );
               car.slipstreamActive = ai.slipstreamStrength > 0.05;
               car.drsAvailable = ai.drsAvailable;
@@ -1081,7 +1084,8 @@ export class GameEngine {
               fixedDt,
               this.elapsedSeconds,
               this.race.totalRaceTime,
-              isCooldown
+              isCooldown,
+              tyreGrip
             );
             car.slipstreamActive = ai.slipstreamStrength > 0.05;
             car.drsAvailable = ai.drsAvailable;
@@ -1220,6 +1224,21 @@ export class GameEngine {
             this.particles.placeSkidMark(rearX - rx * 0.85, p.y, rearZ - rz * 0.85, p.heading);
           }
         }
+        // Front-wheel lock-up smoke during AI late-braking mistakes
+        if (car.aiLockup && p.speed > 18) {
+          const rx = Math.cos(p.heading);
+          const rz = -Math.sin(p.heading);
+          const fx = Math.sin(p.heading);
+          const fz = Math.cos(p.heading);
+          const frontX = p.x + fx * 1.48;
+          const frontZ = p.z + fz * 1.48;
+          this.particles.emitSmoke(frontX + rx * 0.82, p.y, frontZ + rz * 0.82, p.vx, p.vz, 0.9);
+          this.particles.emitSmoke(frontX - rx * 0.82, p.y, frontZ - rz * 0.82, p.vx, p.vz, 0.9);
+          if (p.surface === 'asphalt') {
+            this.particles.placeSkidMark(frontX + rx * 0.82, p.y, frontZ + rz * 0.82, p.heading);
+            this.particles.placeSkidMark(frontX - rx * 0.82, p.y, frontZ - rz * 0.82, p.heading);
+          }
+        }
       }
     }
 
@@ -1227,7 +1246,12 @@ export class GameEngine {
     this.particles.update(dt, cp.x, cp.y, cp.z);
 
     if (this.phase === 'racing' || this.phase === 'countdown') {
-      this.cachedStandings = this.race.computeStandings(this.cars, this.track.totalLength, dt);
+      this.standingsTimer += dt;
+      if (this.standingsTimer >= 1 / 15) {
+        const sDt = this.standingsTimer;
+        this.standingsTimer = 0;
+        this.cachedStandings = this.race.computeStandings(this.cars, this.track.totalLength, sDt);
+      }
     }
 
     const p = this.playerCar.physics;
@@ -1354,6 +1378,7 @@ export class GameEngine {
         isPlayer: c.config.isPlayer,
       })),
       results: this.race.finishedSnapshot,
+      loggedCollisionCount: this.collisions.log.length,
       perf,
     });
   }

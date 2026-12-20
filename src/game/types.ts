@@ -127,6 +127,7 @@ export interface StandingEntry {
   penaltySeconds: number;
   trackWarnings: number;
   overtakes: number;
+  collisions: number;
   tyreHealth: number;
   pitStops: number;
   isInPit: boolean;
@@ -210,6 +211,7 @@ export interface HudSnapshot {
 
   minimapCars: MinimapCar[];
   results: StandingEntry[];
+  loggedCollisionCount: number;
   perf: PerfStats;
 }
 
@@ -220,6 +222,10 @@ export interface InputState {
   right: boolean;
   handbrake: boolean;
   boost: boolean;
+  /** Optional continuous analog inputs used by AI controller (player keyboard stays boolean). */
+  throttleValue?: number;
+  brakeValue?: number;
+  steerValue?: number;
 }
 
 export interface EdgeInputs {

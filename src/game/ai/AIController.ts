@@ -14,6 +14,14 @@ function normalizeAngle(a: number): number {
   return r;
 }
 
+/** Deterministic Mulberry32 PRNG step returning [0, 1). */
+function nextSeededRandom(state: { rngState: number }): number {
+  let t = (state.rngState += 0x6d2b79f5);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
 interface DriverRuntimeState {
   decisionTimer: number;
   reactionTimer: number;
@@ -31,6 +39,7 @@ interface DriverRuntimeState {
   targetScratch: RacingLineTarget;
   noisePhase: number;
   lastRaceRank: number;
+  rngState: number;
 }
 
 export interface AIDebugSample {
@@ -57,8 +66,14 @@ export class AIController {
   private readonly states = new Map<string, DriverRuntimeState>();
   private readonly personalities = new Map<string, ScaledPersonality>();
   private difficulty: DifficultyLevel = 'pro';
+  private baseSeed = 20260401;
 
   constructor(private readonly racingLine: RacingLine) {}
+
+  setSeed(seed: number): void {
+    this.baseSeed = seed >>> 0;
+    this.states.clear();
+  }
 
   setDifficulty(difficulty: DifficultyLevel): void {
     this.difficulty = difficulty;
@@ -103,6 +118,8 @@ export class AIController {
           slipstreamStrength: 0,
           drsAvailable: false,
           yieldApex: false,
+          targetCode: null,
+          overtakeSide: 0,
         },
         targetScratch: {
           x: 0,
@@ -115,6 +132,7 @@ export class AIController {
         },
         noisePhase: car.config.number * 1.93,
         lastRaceRank: 1,
+        rngState: (this.baseSeed ^ Math.imul(car.config.number + 13, 0x9e3779b1)) >>> 0,
       };
       this.states.set(car.config.id, st);
     }
@@ -134,7 +152,8 @@ export class AIController {
     elapsedSeconds: number,
     raceTime: number,
     isCooldown: boolean,
-    outInput: InputState
+    outInput: InputState,
+    tyreGrip = 1.0
   ): { paceMultiplier: number; slipstreamStrength: number; drsAvailable: boolean } {
     const cfg = AI_CONFIG.controller;
     const diffCfg = AI_CONFIG.difficulties[this.difficulty];
@@ -153,6 +172,8 @@ export class AIController {
       // 1. Tactical state & overtaking/defending decision
       this.overtake.decide(car, allCars, track, personality, lapOneCaution, st.lastDecision);
       car.aiState = st.lastDecision.state;
+      car.aiTargetCode = st.lastDecision.targetCode;
+      car.aiOvertakeSide = st.lastDecision.overtakeSide;
       car.slipstreamActive = st.lastDecision.slipstreamStrength > 0.08;
       car.drsAvailable = st.lastDecision.drsAvailable;
 
@@ -167,8 +188,8 @@ export class AIController {
         } else {
           st.mistakeCooldown -= decisionDt;
           if (st.mistakeCooldown <= 0 && st.lastDecision.state !== 'RECOVER') {
-            st.mistakeCooldown = cfg.mistakeCooldownSeconds * (0.75 + Math.random() * 0.7);
-            const roll = Math.random();
+            st.mistakeCooldown = cfg.mistakeCooldownSeconds * (0.75 + nextSeededRandom(st) * 0.7);
+            const roll = nextSeededRandom(st);
             if (roll < personality.effectiveMistakeChance * 0.35) {
               const sNow = track.getSampleAtT(car.physics.trackT);
               if (sNow.absCurvature > 0.008) {
@@ -233,10 +254,11 @@ export class AIController {
         pace += rb;
       }
 
-      // 6. PID-style speed control toward precomputed braking/cornering target speed
+      // 6. PID-style speed control toward grip- & weather-adjusted cornering target speed
+      const gripScale = Math.sqrt(Math.max(0.45, Math.min(1.12, tyreGrip)));
       let targetSpeed = isCooldown
         ? 36
-        : st.targetScratch.targetSpeed * pace * st.lastDecision.speedCapFactor * personality.brakingOffset;
+        : st.targetScratch.targetSpeed * pace * st.lastDecision.speedCapFactor * personality.brakingOffset * gripScale;
 
       // Late-braking boost when alongside an opponent
       if (st.lastDecision.state === 'OVERTAKING' && !st.lastDecision.yieldApex) {
@@ -255,13 +277,22 @@ export class AIController {
       const pidOut = speedErr * cfg.speedKp + st.speedIntegral * cfg.speedKi + speedDeriv * cfg.speedKd;
 
       car.aiTargetSpeedKmh = Math.round(targetSpeed * 3.6);
+      const effDecel = Math.max(12, AI_CONFIG.racingLine.brakingDecelBudget * Math.max(0.55, tyreGrip));
+      const excessSq = car.physics.forwardSpeed * car.physics.forwardSpeed - targetSpeed * targetSpeed;
+      car.aiBrakeDistMeters = excessSq > 0 ? Math.min(120, excessSq / (2 * effDecel)) : 0;
+      car.aiLockup = st.mistakeKind === 'lockup' && car.physics.speed > 18;
 
-      // Traction-aware throttle modulation exiting tight corners
-      let throttleCmd = pidOut > -0.15 ? 1 : 0;
+      // Continuous traction-aware throttle modulation exiting tight corners
+      let throttleCmd = Math.max(0, Math.min(1, pidOut > -0.15 ? 0.55 + Math.max(0, pidOut) * 0.45 : 0));
       if (throttleCmd > 0 && Math.abs(angleErr) > cfg.exitTractionSteerStart && car.physics.speed < 48) {
-        throttleCmd = Math.max(cfg.exitTractionMinThrottle, 1 - Math.abs(angleErr) * 1.4);
+        throttleCmd = Math.max(cfg.exitTractionMinThrottle, throttleCmd * (1 - Math.abs(angleErr) * 1.15));
       }
-      const brakeCmd = st.mistakeKind === 'lockup' || speedErr < cfg.brakeThreshold || pidOut < -0.55 ? 1 : 0;
+      let brakeCmd = 0;
+      if (st.mistakeKind === 'lockup') {
+        brakeCmd = 1;
+      } else if (speedErr < cfg.brakeThreshold || pidOut < -0.55) {
+        brakeCmd = Math.max(0.35, Math.min(1, (-speedErr) / 9.5));
+      }
 
       // Soften response by driver reaction delay
       const blend = Math.min(1, decisionDt / personality.effectiveReactionTime);
@@ -269,11 +300,17 @@ export class AIController {
       st.pendingBrake += (brakeCmd - st.pendingBrake) * blend;
     }
 
-    const steerDeadzone = 0.04;
-    outInput.left = st.pendingSteer > steerDeadzone;
-    outInput.right = st.pendingSteer < -steerDeadzone;
-    outInput.throttle = st.pendingBrake < 0.45 && st.pendingThrottle > 0.35;
-    outInput.brake = st.pendingBrake >= 0.45;
+    const analogSteer = Math.abs(st.pendingSteer) > 0.008 ? st.pendingSteer : 0;
+    const analogBrake = st.pendingBrake > 0.08 ? st.pendingBrake : 0;
+    const analogThrottle = analogBrake < 0.25 && st.pendingThrottle > 0.05 ? st.pendingThrottle : 0;
+
+    outInput.left = analogSteer > 0.04;
+    outInput.right = analogSteer < -0.04;
+    outInput.throttle = analogThrottle > 0.2;
+    outInput.brake = analogBrake > 0.2;
+    outInput.steerValue = analogSteer;
+    outInput.throttleValue = analogThrottle;
+    outInput.brakeValue = analogBrake;
     outInput.handbrake = st.mistakeKind === 'spin' && car.physics.speed > 20;
     outInput.boost =
       !isCooldown &&

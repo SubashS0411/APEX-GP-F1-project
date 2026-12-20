@@ -4,11 +4,12 @@ import { formatGap, formatRaceTime } from './formatTime';
 
 interface FinishScreenProps {
   results: StandingEntry[];
+  loggedCollisionCount?: number;
   onRaceAgain: () => void;
   onMainMenu: () => void;
 }
 
-export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenProps) {
+export function FinishScreen({ results, loggedCollisionCount = 0, onRaceAgain, onMainMenu }: FinishScreenProps) {
   const player = results.find((r) => r.isPlayer);
   const pos = player?.position ?? (results.length || 8);
 
@@ -74,6 +75,7 @@ export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenP
                 <th className="py-2 px-3 text-left">Driver</th>
                 <th className="py-2 px-3 text-left hidden sm:table-cell">Team</th>
                 <th className="py-2 px-2 text-right">Ovt.</th>
+                <th className="py-2 px-2 text-right">Col.</th>
                 <th className="py-2 px-2 text-right">Pits</th>
                 <th className="py-2 px-2 text-right">Pen.</th>
                 <th className="py-2 px-3 text-right">Gap</th>
@@ -94,6 +96,9 @@ export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenP
                   </td>
                   <td className="py-2 px-3 text-slate-400 hidden sm:table-cell">{entry.team}</td>
                   <td className="py-2 px-2 text-right text-slate-300">{entry.overtakes}</td>
+                  <td className={`py-2 px-2 text-right ${entry.collisions > 0 ? 'text-[#F59E0B] font-semibold' : 'text-slate-500'}`}>
+                    {entry.collisions > 0 ? entry.collisions : '--'}
+                  </td>
                   <td className="py-2 px-2 text-right text-slate-300">{entry.pitStops}</td>
                   <td className={`py-2 px-2 text-right font-bold ${entry.penaltySeconds > 0 ? 'text-[#FF4D4D]' : 'text-slate-500'}`}>
                     {entry.penaltySeconds > 0 ? `+${entry.penaltySeconds.toFixed(0)}s` : '--'}
@@ -112,6 +117,15 @@ export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenP
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-slate-400 mb-4 gp-num">
+          <span>Logged collisions: {loggedCollisionCount}</span>
+          <span>
+            {player && player.penaltySeconds > 0
+              ? `Your penalties applied: +${player.penaltySeconds.toFixed(0)}s`
+              : 'Clean race · No player penalties'}
+          </span>
         </div>
 
         <div className="flex flex-wrap gap-3">

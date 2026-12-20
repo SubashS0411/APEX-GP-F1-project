@@ -168,18 +168,31 @@ export function stepVehiclePhysics(
     return;
   }
 
-  // Throttle & brake ramping
-  const targetThrottle = input.throttle ? 1 : 0;
+  // Throttle & brake ramping (honors optional continuous AI analog inputs)
+  const targetThrottle =
+    input.throttleValue !== undefined
+      ? Math.max(0, Math.min(1, input.throttleValue))
+      : input.throttle
+        ? 1
+        : 0;
   const throttleRate = targetThrottle > state.throttleValue ? cfg.throttleRamp : cfg.throttleRamp * 1.6;
   state.throttleValue += (targetThrottle - state.throttleValue) * Math.min(1, throttleRate * dt);
-  state.brakeValue = input.brake ? 1 : 0;
+  state.brakeValue =
+    input.brakeValue !== undefined
+      ? Math.max(0, Math.min(1, input.brakeValue))
+      : input.brake
+        ? 1
+        : 0;
   state.isHandbraking = input.handbrake;
 
-  // Steering smoothing with speed sensitivity
-  const rawSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+  // Steering smoothing with speed sensitivity (honors optional continuous AI analog steering)
+  const rawSteer =
+    input.steerValue !== undefined
+      ? Math.max(-1, Math.min(1, input.steerValue))
+      : (input.left ? 1 : 0) - (input.right ? 1 : 0);
   const maxSteer = getMaxSteerAngle(state.speed);
   const targetSteer = rawSteer * maxSteer;
-  const steerRate = rawSteer !== 0 ? cfg.steerInputRate : cfg.steerReturnRate;
+  const steerRate = Math.abs(rawSteer) > 0.01 ? cfg.steerInputRate : cfg.steerReturnRate;
   state.steerAngle += (targetSteer - state.steerAngle) * Math.min(1, steerRate * dt);
 
   // Boost / ERS management

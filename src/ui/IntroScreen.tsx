@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Keyboard, Play, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, Keyboard, Play, X } from 'lucide-react';
 import { AI_CONFIG } from '../game/ai/aiConfig';
 import type { TyreCompound } from '../game/config';
 import type { WeatherMode } from '../game/effects/WeatherSystem';
@@ -23,43 +23,55 @@ interface IntroScreenProps {
   onStart: () => void;
 }
 
-const TIME_OPTIONS: { id: TimeOfDay; label: string }[] = [
-  { id: 'midday', label: 'Midday' },
-  { id: 'golden', label: 'Golden' },
-  { id: 'sunset', label: 'Sunset' },
-  { id: 'night', label: 'Night' },
+type SetupStepId = 'difficulty' | 'grid' | 'laps' | 'weather' | 'compound' | 'tod' | 'quality';
+
+const SETUP_STEPS: { id: SetupStepId; title: string; subtitle: string }[] = [
+  { id: 'difficulty', title: 'AI Difficulty', subtitle: 'Choose how hard the field pushes through every stint.' },
+  { id: 'grid', title: 'Starting Grid', subtitle: 'Pick your launch slot on the starting straight.' },
+  { id: 'laps', title: 'Race Distance', subtitle: 'Select how many laps decide the Grand Prix.' },
+  { id: 'weather', title: 'Weather Forecast', subtitle: 'Set dry pace, changing skies, or full wet conditions.' },
+  { id: 'compound', title: 'Starting Tyre', subtitle: 'Balance early grip against stint durability.' },
+  { id: 'tod', title: 'Time of Day', subtitle: 'Preview live circuit lighting before lights out.' },
+  { id: 'quality', title: 'Graphics Quality', subtitle: 'Tune shadows, reflections, and post-processing detail.' },
 ];
 
-const QUALITY_OPTIONS: { id: GraphicsQuality; label: string }[] = [
-  { id: 'low', label: 'Low' },
-  { id: 'medium', label: 'Medium' },
-  { id: 'high', label: 'High' },
-  { id: 'ultra', label: 'Ultra' },
+const TIME_OPTIONS: { id: TimeOfDay; label: string; desc: string }[] = [
+  { id: 'midday', label: 'Midday', desc: 'Bright crisp daylight' },
+  { id: 'golden', label: 'Golden', desc: 'Warm low afternoon sun' },
+  { id: 'sunset', label: 'Sunset', desc: 'Dusk glow & track lights' },
+  { id: 'night', label: 'Night', desc: 'Floodlights & glare' },
 ];
 
-const DIFFICULTY_OPTIONS: { id: DifficultyLevel; label: string }[] = [
-  { id: 'rookie', label: 'Rookie' },
-  { id: 'pro', label: 'Pro' },
-  { id: 'legend', label: 'Legend' },
+const QUALITY_OPTIONS: { id: GraphicsQuality; label: string; desc: string }[] = [
+  { id: 'low', label: 'Low', desc: 'Fastest frame rate' },
+  { id: 'medium', label: 'Medium', desc: 'Balanced speed & detail' },
+  { id: 'high', label: 'High', desc: 'Sharp shadows & reflections' },
+  { id: 'ultra', label: 'Ultra', desc: 'Maximum visual fidelity' },
 ];
 
-const GRID_OPTIONS: { id: GridPreference; label: string }[] = [
-  { id: 'front', label: 'Front (P2)' },
-  { id: 'middle', label: 'Mid (P4)' },
-  { id: 'back', label: 'Back (P8)' },
+const DIFFICULTY_OPTIONS: { id: DifficultyLevel; label: string; desc: string }[] = [
+  { id: 'rookie', label: 'Rookie', desc: 'Forgiving AI pace & braking' },
+  { id: 'pro', label: 'Pro', desc: 'Competitive pack battles' },
+  { id: 'legend', label: 'Legend', desc: 'Full pace, zero rubber-band' },
 ];
 
-const WEATHER_OPTIONS: { id: WeatherMode; label: string }[] = [
-  { id: 'clear', label: 'Clear' },
-  { id: 'dynamic', label: 'Dynamic' },
-  { id: 'rain', label: 'Rain' },
+const GRID_OPTIONS: { id: GridPreference; label: string; desc: string }[] = [
+  { id: 'front', label: 'Front (P2)', desc: 'Challenge for Turn 1 lead' },
+  { id: 'middle', label: 'Midfield (P4)', desc: 'Action on both sides' },
+  { id: 'back', label: 'Back (P8)', desc: 'Charge through the whole pack' },
 ];
 
-const COMPOUND_OPTIONS: { id: TyreCompound; label: string; color: string }[] = [
-  { id: 'S', label: 'Soft', color: '#FF2A2A' },
-  { id: 'M', label: 'Med', color: '#FFD000' },
-  { id: 'H', label: 'Hard', color: '#F4F6F9' },
-  { id: 'W', label: 'Wet', color: '#38BDF8' },
+const WEATHER_OPTIONS: { id: WeatherMode; label: string; desc: string }[] = [
+  { id: 'clear', label: 'Clear', desc: 'Dry asphalt all race' },
+  { id: 'dynamic', label: 'Dynamic', desc: 'Dry, clouds, rain & drying' },
+  { id: 'rain', label: 'Rain', desc: 'Wet track from Lap 1' },
+];
+
+const COMPOUND_OPTIONS: { id: TyreCompound; label: string; desc: string; color: string }[] = [
+  { id: 'S', label: 'Soft (S)', desc: 'Peak grip, fast wear', color: '#FF2A2A' },
+  { id: 'M', label: 'Medium (M)', desc: 'Balanced pace & life', color: '#FFD000' },
+  { id: 'H', label: 'Hard (H)', desc: 'Long-stint durability', color: '#F4F6F9' },
+  { id: 'W', label: 'Wet (W)', desc: 'Built for heavy rain', color: '#38BDF8' },
 ];
 
 const CONTROLS = [
@@ -77,6 +89,12 @@ const CONTROLS = [
   { keys: 'F3', action: 'Toggle FPS / Perf Overlay' },
   { keys: 'F4', action: 'Toggle AI Racing Line Debug' },
 ];
+
+function lapDesc(laps: number): string {
+  if (laps <= 3) return 'Quick sprint race';
+  if (laps <= 5) return 'Standard strategy run';
+  return 'Extended endurance GP';
+}
 
 export function IntroScreen({
   timeOfDay,
@@ -96,6 +114,43 @@ export function IntroScreen({
   onStart,
 }: IntroScreenProps) {
   const [showControls, setShowControls] = useState(false);
+  /** -1 = clean landing home screen, 0..SETUP_STEPS.length-1 = single-question setup step */
+  const [stepIndex, setStepIndex] = useState<number>(-1);
+
+  const isWizardOpen = stepIndex >= 0;
+  const isLastStep = stepIndex === SETUP_STEPS.length - 1;
+  const activeStep = isWizardOpen ? SETUP_STEPS[stepIndex] : null;
+
+  useEffect(() => {
+    if (!isWizardOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setStepIndex((prev) => (prev <= 0 ? -1 : prev - 1));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (stepIndex >= SETUP_STEPS.length - 1) {
+          onStart();
+        } else {
+          setStepIndex((prev) => prev + 1);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isWizardOpen, stepIndex, onStart]);
+
+  const handleNext = () => {
+    if (isLastStep) {
+      onStart();
+    } else {
+      setStepIndex((prev) => Math.min(SETUP_STEPS.length - 1, prev + 1));
+    }
+  };
+
+  const handleBack = () => {
+    setStepIndex((prev) => (prev <= 0 ? -1 : prev - 1));
+  };
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between pointer-events-none">
@@ -103,15 +158,15 @@ export function IntroScreen({
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'linear-gradient(105deg, rgba(14,17,22,0.82) 0%, rgba(14,17,22,0.46) 44%, rgba(14,17,22,0.08) 76%, rgba(14,17,22,0.28) 100%)',
+            'linear-gradient(105deg, rgba(14,17,22,0.82) 0%, rgba(14,17,22,0.44) 44%, rgba(14,17,22,0.08) 76%, rgba(14,17,22,0.28) 100%)',
         }}
       />
 
       <main className="relative z-10 flex flex-1 items-center px-8 md:px-16">
-        <div className="max-w-lg pointer-events-auto">
+        <div className="max-w-lg w-full pointer-events-auto">
           <svg
             viewBox="0 0 460 112"
-            className="w-[min(430px,82vw)] h-auto mb-4"
+            className={`${isWizardOpen ? 'w-[min(280px,62vw)] mb-3' : 'w-[min(430px,82vw)] mb-4'} h-auto transition-all`}
             role="img"
             aria-label="Apex Grand Prix"
           >
@@ -131,201 +186,282 @@ export function IntroScreen({
             <rect x="4" y="100" width="210" height="4" fill="#00E5FF" />
           </svg>
 
-          <p className="text-sm md:text-base text-slate-200 tracking-wide mb-4 max-w-md">
-            Eight open-wheel contenders. Strategic AI racing, slipstream battles, and procedural circuit physics.
-          </p>
+          {!isWizardOpen ? (
+            <>
+              <p className="text-sm md:text-base text-slate-200 tracking-wide mb-7 max-w-md">
+                Eight open-wheel contenders. Strategic AI racing, slipstream battles, and procedural circuit physics.
+              </p>
 
-          {/* Race Settings & Visual Selectors */}
-          <div className="flex flex-col gap-2.5 mb-5 max-w-sm">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
-                  Difficulty
-                </div>
-                <div className="grid grid-cols-3 gap-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={() => setStepIndex(0)}
+                  className="gp-btn-primary inline-flex items-center gap-2.5 px-7 py-3.5 text-sm font-bold tracking-[0.16em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>Start Race</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowControls((v) => !v)}
+                  className="gp-btn-secondary inline-flex items-center gap-2 px-5 py-3.5 text-sm font-semibold tracking-[0.12em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Keyboard className="w-4 h-4 text-[#00E5FF]" />
+                  <span>Controls</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <section
+              className="gp-panel p-5 md:p-6 max-w-md border-t-2 border-t-[#00E5FF]"
+              aria-label={`Race setup step ${stepIndex + 1} of ${SETUP_STEPS.length}: ${activeStep?.title}`}
+            >
+              {/* Header & Step Progress Segments */}
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <span className="text-[10px] font-black tracking-[0.2em] uppercase text-[#00E5FF] font-mono">
+                  Setup {String(stepIndex + 1).padStart(2, '0')} / {String(SETUP_STEPS.length).padStart(2, '0')}
+                </span>
+                <button
+                  type="button"
+                  onClick={onStart}
+                  className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Skip Setup
+                </button>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1 mb-5" role="tablist" aria-label="Setup progress">
+                {SETUP_STEPS.map((st, idx) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    aria-label={`Go to ${st.title}`}
+                    aria-selected={idx === stepIndex}
+                    onClick={() => setStepIndex(idx)}
+                    className={`h-1 cursor-pointer transition-colors ${
+                      idx === stepIndex
+                        ? 'bg-[#00E5FF]'
+                        : idx < stepIndex
+                          ? 'bg-[#FF2A2A]'
+                          : 'bg-white/15 hover:bg-white/30'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              {/* Single Active Question */}
+              <h2 className="text-xl font-black italic uppercase tracking-[0.08em] text-white">
+                {activeStep?.title}
+              </h2>
+              <p className="text-xs text-slate-300 mt-1 mb-5">
+                {activeStep?.subtitle}
+              </p>
+
+              {/* Active Step Options */}
+              {activeStep?.id === 'difficulty' && (
+                <div className="flex flex-col gap-2 mb-6">
                   {DIFFICULTY_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       data-difficulty={opt.id}
                       onClick={() => onChangeDifficulty(opt.id)}
-                      className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                      className={`w-full text-left px-4 py-3 border transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                         difficulty === opt.id
                           ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
-                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                          : 'bg-[#0E1116]/90 text-slate-100 border-white/15 hover:border-white/40'
                       }`}
                     >
-                      {opt.label}
+                      <span className="text-sm font-black uppercase tracking-[0.1em]">{opt.label}</span>
+                      <span className={`text-[11px] ${difficulty === opt.id ? 'text-[#0E1116]/80 font-semibold' : 'text-slate-400'}`}>
+                        {opt.desc}
+                      </span>
                     </button>
                   ))}
                 </div>
-              </div>
+              )}
 
-              <div>
-                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
-                  Race Laps
+              {activeStep?.id === 'grid' && (
+                <div className="flex flex-col gap-2 mb-6">
+                  {GRID_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-grid={opt.id}
+                      onClick={() => onChangeGrid(opt.id)}
+                      className={`w-full text-left px-4 py-3 border transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                        gridPreference === opt.id
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/90 text-slate-100 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      <span className="text-sm font-black uppercase tracking-[0.1em]">{opt.label}</span>
+                      <span className={`text-[11px] ${gridPreference === opt.id ? 'text-[#0E1116]/80 font-semibold' : 'text-slate-400'}`}>
+                        {opt.desc}
+                      </span>
+                    </button>
+                  ))}
                 </div>
-                <div className="grid grid-cols-3 gap-1">
+              )}
+
+              {activeStep?.id === 'laps' && (
+                <div className="flex flex-col gap-2 mb-6">
                   {AI_CONFIG.lapOptions.map((laps) => (
                     <button
                       key={laps}
                       type="button"
                       data-laps={laps}
                       onClick={() => onChangeLaps(laps)}
-                      className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                      className={`w-full text-left px-4 py-3 border transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                         totalLaps === laps
                           ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
-                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                          : 'bg-[#0E1116]/90 text-slate-100 border-white/15 hover:border-white/40'
                       }`}
                     >
-                      {laps}
+                      <span className="text-sm font-black uppercase tracking-[0.1em]">{laps} Laps</span>
+                      <span className={`text-[11px] ${totalLaps === laps ? 'text-[#0E1116]/80 font-semibold' : 'text-slate-400'}`}>
+                        {lapDesc(laps)}
+                      </span>
                     </button>
                   ))}
                 </div>
-              </div>
-            </div>
+              )}
 
-            <div>
-              <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
-                Starting Grid
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {GRID_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-grid={opt.id}
-                    onClick={() => onChangeGrid(opt.id)}
-                    className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
-                      gridPreference === opt.id
-                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
-                        : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
-                  Weather
-                </div>
-                <div className="grid grid-cols-3 gap-1">
+              {activeStep?.id === 'weather' && (
+                <div className="flex flex-col gap-2 mb-6">
                   {WEATHER_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       data-weather={opt.id}
                       onClick={() => onChangeWeather(opt.id)}
-                      className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                      className={`w-full text-left px-4 py-3 border transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                         weatherMode === opt.id
                           ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
-                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                          : 'bg-[#0E1116]/90 text-slate-100 border-white/15 hover:border-white/40'
                       }`}
                     >
-                      {opt.label}
+                      <span className="text-sm font-black uppercase tracking-[0.1em]">{opt.label}</span>
+                      <span className={`text-[11px] ${weatherMode === opt.id ? 'text-[#0E1116]/80 font-semibold' : 'text-slate-400'}`}>
+                        {opt.desc}
+                      </span>
                     </button>
                   ))}
                 </div>
-              </div>
+              )}
 
-              <div>
-                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
-                  Starting Tyre
-                </div>
-                <div className="grid grid-cols-4 gap-1">
+              {activeStep?.id === 'compound' && (
+                <div className="grid grid-cols-2 gap-2 mb-6">
                   {COMPOUND_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       data-compound={opt.id}
                       onClick={() => onChangeCompound(opt.id)}
-                      className={`py-1.5 text-[10px] font-black tracking-wider uppercase cursor-pointer border transition-colors ${
+                      className={`text-left px-3.5 py-3 border transition-colors cursor-pointer flex flex-col gap-0.5 ${
                         startingCompound === opt.id
                           ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
-                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                          : 'bg-[#0E1116]/90 text-slate-100 border-white/15 hover:border-white/40'
                       }`}
                     >
-                      {startingCompound !== opt.id && (
-                        <span className="mr-0.5" style={{ color: opt.color }}>●</span>
-                      )}
-                      {opt.id}
+                      <span className="text-sm font-black uppercase tracking-[0.08em] flex items-center gap-1.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
+                          style={{
+                            backgroundColor: opt.color,
+                            border: startingCompound === opt.id ? '1px solid rgba(14,17,22,0.5)' : 'none',
+                          }}
+                        />
+                        {opt.label}
+                      </span>
+                      <span className={`text-[11px] ${startingCompound === opt.id ? 'text-[#0E1116]/80 font-semibold' : 'text-slate-400'}`}>
+                        {opt.desc}
+                      </span>
                     </button>
                   ))}
                 </div>
-              </div>
-            </div>
+              )}
 
-            <div>
-              <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
-                Time of Day
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {TIME_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-tod={opt.id}
-                    onClick={() => onChangeTimeOfDay(opt.id)}
-                    className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
-                      timeOfDay === opt.id
-                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
-                        : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+              {activeStep?.id === 'tod' && (
+                <div className="grid grid-cols-2 gap-2 mb-6">
+                  {TIME_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-tod={opt.id}
+                      onClick={() => onChangeTimeOfDay(opt.id)}
+                      className={`text-left px-3.5 py-3 border transition-colors cursor-pointer flex flex-col gap-0.5 ${
+                        timeOfDay === opt.id
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/90 text-slate-100 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      <span className="text-sm font-black uppercase tracking-[0.08em]">{opt.label}</span>
+                      <span className={`text-[11px] ${timeOfDay === opt.id ? 'text-[#0E1116]/80 font-semibold' : 'text-slate-400'}`}>
+                        {opt.desc}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-            <div>
-              <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
-                Graphics Quality
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {QUALITY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-quality={opt.id}
-                    onClick={() => onChangeQuality(opt.id)}
-                    className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
-                      graphicsQuality === opt.id
-                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
-                        : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+              {activeStep?.id === 'quality' && (
+                <div className="grid grid-cols-2 gap-2 mb-6">
+                  {QUALITY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-quality={opt.id}
+                      onClick={() => onChangeQuality(opt.id)}
+                      className={`text-left px-3.5 py-3 border transition-colors cursor-pointer flex flex-col gap-0.5 ${
+                        graphicsQuality === opt.id
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/90 text-slate-100 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      <span className="text-sm font-black uppercase tracking-[0.08em]">{opt.label}</span>
+                      <span className={`text-[11px] ${graphicsQuality === opt.id ? 'text-[#0E1116]/80 font-semibold' : 'text-slate-400'}`}>
+                        {opt.desc}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              data-start="true"
-              onClick={onStart}
-              className="gp-btn-primary inline-flex items-center gap-2.5 px-7 py-3.5 text-sm font-bold tracking-[0.16em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Start Race</span>
-            </button>
+              {/* Navigation Footer */}
+              <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  className="gp-btn-secondary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold tracking-[0.12em] uppercase cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>{stepIndex === 0 ? 'Home' : 'Back'}</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setShowControls((v) => !v)}
-              className="gp-btn-secondary inline-flex items-center gap-2 px-5 py-3.5 text-sm font-semibold tracking-[0.12em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Keyboard className="w-4 h-4 text-[#00E5FF]" />
-              <span>Controls</span>
-            </button>
-          </div>
+                <button
+                  type="button"
+                  data-next-step={isLastStep ? 'start' : 'next'}
+                  onClick={handleNext}
+                  className="gp-btn-primary inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold tracking-[0.15em] uppercase cursor-pointer"
+                >
+                  {isLastStep ? (
+                    <>
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Start Race</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Next</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </section>
+          )}
         </div>
       </main>
 

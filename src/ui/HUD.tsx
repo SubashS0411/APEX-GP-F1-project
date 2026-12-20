@@ -245,8 +245,36 @@ export function HUD({
         <Minimap points={trackPoints} cars={hud.minimapCars} />
       </div>
 
-      {/* Bottom-Center: Broadcast Halo Telemetry Pod */}
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2">
+      {/* Bottom-Center: Broadcast Halo Telemetry Pod (+ optional F4 legend) */}
+      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
+        {hud.aiDebugEnabled && (
+          <div
+            className="gp-panel px-2.5 py-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[9px] font-bold tracking-[0.11em] uppercase text-slate-200 select-none"
+            aria-label="AI Debug Legend"
+          >
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-0.5 bg-[#00E5FF] inline-block" />Line
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-0.5 bg-[#FF2A2A] inline-block" />Brake
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-0.5 bg-[#F59E0B] inline-block" />Alt
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 bg-[#FFD000] inline-block" />Target
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-0.5 bg-[#38BDF8] inline-block" />Slip
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-0.5 bg-[#22C55E] inline-block" />Ovt
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-0.5 bg-[#FF4D2A] inline-block" />Brk Vec
+            </span>
+          </div>
+        )}
         <HaloTelemetryPod hud={hud} />
       </div>
 

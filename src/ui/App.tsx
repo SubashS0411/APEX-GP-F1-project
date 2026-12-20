@@ -71,6 +71,7 @@ const INITIAL_HUD: HudSnapshot = {
   startingCompound: 'S',
   minimapCars: [],
   results: [],
+  loggedCollisionCount: 0,
   perf: {
     fps: 60,
     drawCalls: 0,
@@ -194,6 +195,7 @@ export function GameApp() {
       {hud.phase === 'finished' && (
         <FinishScreen
           results={hud.results}
+          loggedCollisionCount={hud.loggedCollisionCount}
           onRaceAgain={handleRestart}
           onMainMenu={handleMainMenu}
         />

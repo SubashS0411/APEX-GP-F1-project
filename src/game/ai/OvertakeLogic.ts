@@ -12,6 +12,8 @@ export interface OvertakeDecision {
   slipstreamStrength: number;
   drsAvailable: boolean;
   yieldApex: boolean;
+  targetCode: string | null;
+  overtakeSide: -1 | 0 | 1;
 }
 
 /**
@@ -92,6 +94,8 @@ export class OvertakeLogic {
     out.lateBrakeBias = 1.0;
     out.speedCapFactor = 1.0;
     out.yieldApex = false;
+    out.targetCode = null;
+    out.overtakeSide = 0;
 
     // Recover state takes priority when far off-track or facing wrong way
     if (car.physics.surface === 'gravel' || car.physics.surface === 'grass' || car.progress.wrongWay) {
@@ -168,10 +172,34 @@ export class OvertakeLogic {
         out.speedCapFactor = 0.94;
       }
       out.state = 'OVERTAKING';
+      out.targetCode = sideCar.config.code;
+      out.overtakeSide = (pushDir as -1 | 1);
       if (car.physics.forwardSpeed > 25) {
         out.lateBrakeBias = 1.0 + personality.effectiveAggression * 0.04;
       }
       return;
+    }
+
+    // Check multi-car clearance for a target lateral offset relative to the car ahead
+    const isLaneClear = (targetOffset: number, skipCar: Vehicle | null): boolean => {
+      for (let i = 0; i < allCars.length; i++) {
+        const other = allCars[i];
+        if (other === car || other === skipCar) continue;
+        const dx = other.physics.x - car.physics.x;
+        const dz = other.physics.z - car.physics.z;
+        const fwd = dx * fx + dz * fz;
+        if (fwd < -5.5 || fwd > cfg.prepareRange) continue;
+        const otherOffset = other.physics.lateralOffset;
+        if (Math.abs(otherOffset - targetOffset) < cfg.sideBySideSpacing) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    // Release one-move defense lock cleanly once out of the corner onto the next straight
+    if (upcoming.maxAbs < 0.0038) {
+      car.aiDefenseCommitted = false;
     }
 
     // Evaluate offensive overtake maneuver against car ahead
@@ -180,36 +208,65 @@ export class OvertakeLogic {
       const faster = closing > -1.2 || personality.effectiveAggression > 0.72;
 
       if (aheadFwd <= cfg.commitRange && faster) {
-        // Choose inside if upcoming corner exists and clear, otherwise pick wider open gap
-        let passSide = insideSign !== 0 ? insideSign : aheadCar.physics.lateralOffset >= 0 ? -1 : 1;
-        // Abort side choice if blocked by edge barrier
-        const targetAbsCheck = Math.abs(aheadCar.physics.lateralOffset + passSide * cfg.sideBySideSpacing);
-        if (targetAbsCheck > 5.8) {
-          passSide = -passSide;
+        // Choose inside if upcoming corner exists, otherwise pick wider open gap
+        const preferredSide = insideSign !== 0 ? insideSign : aheadCar.physics.lateralOffset >= 0 ? -1 : 1;
+        const altSide = -preferredSide;
+        const prefLat = aheadCar.physics.lateralOffset + preferredSide * (cfg.sideBySideSpacing + 0.35);
+        const altLat = aheadCar.physics.lateralOffset + altSide * (cfg.sideBySideSpacing + 0.35);
+
+        let chosenSide: number | null = null;
+        if (Math.abs(prefLat) <= 5.8 && isLaneClear(prefLat, aheadCar)) {
+          chosenSide = preferredSide;
+        } else if (Math.abs(altLat) <= 5.8 && isLaneClear(altLat, aheadCar)) {
+          chosenSide = altSide;
         }
-        out.state = 'OVERTAKING';
-        out.desiredLatOffset = passSide * (cfg.sideBySideSpacing + 0.55);
-        out.lateBrakeBias = 1.0 + personality.effectiveAggression * 0.045;
-        car.aiDefenseCommitted = false;
+
+        if (chosenSide !== null) {
+          out.state = 'OVERTAKING';
+          out.desiredLatOffset = chosenSide * (cfg.sideBySideSpacing + 0.55);
+          out.lateBrakeBias = 1.0 + personality.effectiveAggression * 0.045;
+          out.targetCode = aheadCar.config.code;
+          out.overtakeSide = (chosenSide as -1 | 1);
+          car.aiDefenseCommitted = false;
+          return;
+        }
+
+        // Clean abort back to FOLLOW when both sides are blocked
+        out.state = 'FOLLOW';
+        out.desiredLatOffset = 0;
+        if (aheadFwd < 11.0 && closing > 1.5) {
+          out.speedCapFactor = 0.85;
+        }
         return;
       }
 
       if (aheadFwd <= cfg.prepareRange) {
         out.state = 'PREPARE_OVERTAKE';
         const peekSide = insideSign !== 0 ? insideSign : aheadLat >= 0 ? -1 : 1;
-        out.desiredLatOffset = peekSide * 1.45;
-        if (aheadFwd < 8.5 && closing > 3.5) {
+        const peekLat = aheadCar.physics.lateralOffset + peekSide * 1.45;
+        if (Math.abs(peekLat) <= 5.6 && isLaneClear(peekLat, aheadCar)) {
+          out.desiredLatOffset = peekSide * 1.45;
+          out.overtakeSide = (peekSide as -1 | 1);
+        } else {
+          out.desiredLatOffset = 0;
+          out.overtakeSide = 0;
+        }
+        out.targetCode = aheadCar.config.code;
+        if (aheadFwd < 9.5 && closing > 3.2) {
           // Avoid nose-to-tail punt if gap closes suddenly before moving clear
-          out.speedCapFactor = 0.88;
+          out.speedCapFactor = 0.87;
         }
         return;
       }
     } else if (aheadCar && lapOneCaution) {
-      // Safe Lap 1 Turn 1 discipline: hold clean gap, avoid pile-ups
-      if (aheadFwd < 12.0) {
-        out.speedCapFactor = 0.84;
+      // Safe Lap 1 Turn 1 discipline: hold staggered gap, avoid pile-ups
+      if (aheadFwd < 15.0) {
+        out.speedCapFactor = aheadFwd < 9.0 ? 0.78 : 0.86;
       }
-      out.desiredLatOffset = aheadLat >= 0 ? -1.4 : 1.4;
+      const staggerSide = aheadLat >= 0 ? -1.45 : 1.45;
+      out.desiredLatOffset = Math.abs(car.physics.lateralOffset + staggerSide) < 5.2 ? staggerSide : 0;
+      out.targetCode = aheadCar.config.code;
+      out.overtakeSide = 0;
       return;
     }
 
@@ -223,6 +280,8 @@ export class OvertakeLogic {
       if (car.aiDefenseCommitted) {
         out.state = 'DEFENDING';
         out.desiredLatOffset = car.aiDefenseSide * Math.min(cfg.defendMaxOffset, AI_CONFIG.racingLine.altLineOffset);
+        out.targetCode = behindCar.config.code;
+        out.overtakeSide = (car.aiDefenseSide as -1 | 0 | 1);
       }
       return;
     }

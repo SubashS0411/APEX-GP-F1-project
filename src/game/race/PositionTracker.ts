@@ -9,18 +9,20 @@ import type { PenaltySystem } from './PenaltySystem';
  */
 export class PositionTracker {
   private readonly lastPositions = new Map<string, number>();
+  private readonly prevRankToCode = new Map<number, string>();
   private readonly lastDeltas = new Map<string, number>();
   private readonly deltaTimers = new Map<string, number>();
+  private readonly sortBuffer: Vehicle[] = [];
   private lastPlayerRank: number | null = null;
-  private lastAheadCode: string | null = null;
   private initialized = false;
 
   reset(): void {
     this.lastPositions.clear();
+    this.prevRankToCode.clear();
     this.lastDeltas.clear();
     this.deltaTimers.clear();
+    this.sortBuffer.length = 0;
     this.lastPlayerRank = null;
-    this.lastAheadCode = null;
     this.initialized = false;
   }
 
@@ -36,7 +38,11 @@ export class PositionTracker {
     emitToast?: (text: string, subtext: string | undefined, tone: RaceToast['tone']) => void,
     applyPenaltiesToOrder = false
   ): StandingEntry[] {
-    const sorted = [...cars].sort((a, b) => {
+    this.sortBuffer.length = cars.length;
+    for (let i = 0; i < cars.length; i++) {
+      this.sortBuffer[i] = cars[i];
+    }
+    const sorted = this.sortBuffer.sort((a, b) => {
       if (a.finished && b.finished) {
         const ta = (a.finishTime ?? Infinity) + (applyPenaltiesToOrder ? penalties.getPenaltySeconds(a.config.id) : 0);
         const tb = (b.finishTime ?? Infinity) + (applyPenaltiesToOrder ? penalties.getPenaltySeconds(b.config.id) : 0);
@@ -50,7 +56,7 @@ export class PositionTracker {
     const leader = sorted[0];
     const refSpeed = 58;
 
-    // Update position-change arrow timers & overtake detection
+    // Update position-change arrow timers & exact overtake attribution
     sorted.forEach((car, idx) => {
       const rank = idx + 1;
       const prevRank = this.lastPositions.get(car.config.id);
@@ -63,7 +69,8 @@ export class PositionTracker {
         }
         if (car.config.isPlayer && totalRaceTime > 1.2 && emitToast) {
           if (delta > 0) {
-            const passed = this.lastAheadCode ? `Overtake on ${this.lastAheadCode}` : undefined;
+            const overtakenCode = this.prevRankToCode.get(rank);
+            const passed = overtakenCode && overtakenCode !== car.config.code ? `Overtake on ${overtakenCode}` : undefined;
             emitToast(`P${prevRank} → P${rank}`, passed, 'green');
           } else {
             emitToast(`P${prevRank} → P${rank}`, 'Position lost', 'amber');
@@ -81,10 +88,15 @@ export class PositionTracker {
       this.lastPositions.set(car.config.id, rank);
     });
 
+    // Save exact rank -> code table for next overtake attribution
+    this.prevRankToCode.clear();
+    for (let i = 0; i < sorted.length; i++) {
+      this.prevRankToCode.set(i + 1, sorted[i].config.code);
+    }
+
     const pIdx = sorted.findIndex((c) => c.config.isPlayer);
     if (pIdx >= 0) {
       this.lastPlayerRank = pIdx + 1;
-      this.lastAheadCode = pIdx > 0 ? sorted[pIdx - 1].config.code : null;
     }
     this.initialized = true;
 
@@ -134,6 +146,7 @@ export class PositionTracker {
         penaltySeconds: penaltySec,
         trackWarnings: penalties.getWarnings(car.config.id),
         overtakes: car.overtakeCount,
+        collisions: car.collisionCount ?? 0,
         tyreHealth: Math.round(car.tyreWear ?? 100),
         pitStops: car.pitStops ?? 0,
         isInPit: (car.pitTimer ?? 0) > 0,

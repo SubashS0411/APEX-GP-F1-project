@@ -28,11 +28,15 @@ export class Vehicle {
   aiTargetY = 0;
   aiTargetZ = 0;
   aiTargetSpeedKmh = 0;
+  aiTargetCode: string | null = null;
+  aiOvertakeSide: -1 | 0 | 1 = 0;
+  aiBrakeDistMeters = 0;
   slipstreamActive = false;
   drsAvailable = false;
   overtakeCount = 0;
   mistakeCount = 0;
   collisionCount = 0;
+  aiLockup = false;
 
   /** Stage 4 Strategy state: tyres, fuel, and pit stops */
   tyreCompound: TyreCompound;
@@ -98,11 +102,15 @@ export class Vehicle {
     this.aiDefenseCommitted = false;
     this.aiDefenseSide = 0;
     this.aiTargetSpeedKmh = 0;
+    this.aiTargetCode = null;
+    this.aiOvertakeSide = 0;
+    this.aiBrakeDistMeters = 0;
     this.slipstreamActive = false;
     this.drsAvailable = false;
     this.overtakeCount = 0;
     this.mistakeCount = 0;
     this.collisionCount = 0;
+    this.aiLockup = false;
     this.tyreCompound = this.config.compound;
     this.targetCompound = this.config.compound;
     this.tyreWear = 100;
@@ -130,6 +138,10 @@ export class Vehicle {
     this.physics.lateralSpeed = 0;
     this.physics.trackT = trackT;
     this.brakeHeat = 0;
+    this.aiLockup = false;
+    this.aiTargetCode = null;
+    this.aiOvertakeSide = 0;
+    this.aiBrakeDistMeters = 0;
     this.stuckTimer = 0;
     this.capturePrevState();
     this.syncVisuals(1, 0, false);

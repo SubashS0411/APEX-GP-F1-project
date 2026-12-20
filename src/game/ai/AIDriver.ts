@@ -40,7 +40,8 @@ export class AIDriver {
     dt: number,
     elapsedSeconds: number,
     raceTime: number,
-    isCooldown = false
+    isCooldown = false,
+    tyreGrip = 1.0
   ): { input: InputState; paceMultiplier: number; slipstreamStrength: number; drsAvailable: boolean } {
     const res = this.controller.computeInput(
       car,
@@ -51,7 +52,8 @@ export class AIDriver {
       elapsedSeconds,
       raceTime,
       isCooldown,
-      this.inputScratch
+      this.inputScratch,
+      tyreGrip
     );
     return {
       input: this.inputScratch,
