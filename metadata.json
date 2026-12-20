@@ -1,0 +1,6 @@
+{
+  "name": "Apex Grand Prix",
+  "description": "A cinematic procedural 3D Formula-inspired circuit racing game built with Three.js, React, and TypeScript.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

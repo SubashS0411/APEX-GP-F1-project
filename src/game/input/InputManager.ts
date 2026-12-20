@@ -1,0 +1,112 @@
+import type { EdgeInputs, InputState } from '../types';
+
+const PREVENT_DEFAULT_CODES = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Space',
+]);
+
+/**
+ * Manages continuous held inputs and edge-triggered one-shot actions.
+ * Clears held keys on window blur or tab visibility change so controls never stick.
+ */
+export class InputManager {
+  private held = new Set<string>();
+  private queuedEdges: EdgeInputs = {
+    pause: false,
+    reset: false,
+    camera: false,
+    mute: false,
+    start: false,
+  };
+  private attached = false;
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const code = e.code;
+    if (PREVENT_DEFAULT_CODES.has(code)) {
+      e.preventDefault();
+    }
+
+    const wasDown = this.held.has(code);
+    this.held.add(code);
+
+    if (!wasDown) {
+      if (code === 'Escape' || code === 'KeyP') {
+        this.queuedEdges.pause = true;
+      } else if (code === 'KeyR') {
+        this.queuedEdges.reset = true;
+      } else if (code === 'KeyC') {
+        this.queuedEdges.camera = true;
+      } else if (code === 'KeyM') {
+        this.queuedEdges.mute = true;
+      } else if (code === 'Enter' || code === 'Space') {
+        this.queuedEdges.start = true;
+      }
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.held.delete(e.code);
+  };
+
+  private readonly onBlur = (): void => {
+    this.clearAll();
+  };
+
+  private readonly onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.clearAll();
+    }
+  };
+
+  attach(): void {
+    if (this.attached) return;
+    this.attached = true;
+    window.addEventListener('keydown', this.onKeyDown, { passive: false });
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+  }
+
+  detach(): void {
+    if (!this.attached) return;
+    this.attached = false;
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.clearAll();
+  }
+
+  clearAll(): void {
+    this.held.clear();
+    this.queuedEdges.pause = false;
+    this.queuedEdges.reset = false;
+    this.queuedEdges.camera = false;
+    this.queuedEdges.mute = false;
+    this.queuedEdges.start = false;
+  }
+
+  consumeEdges(): EdgeInputs {
+    const out: EdgeInputs = { ...this.queuedEdges };
+    this.queuedEdges.pause = false;
+    this.queuedEdges.reset = false;
+    this.queuedEdges.camera = false;
+    this.queuedEdges.mute = false;
+    this.queuedEdges.start = false;
+    return out;
+  }
+
+  readState(): InputState {
+    return {
+      throttle: this.held.has('KeyW') || this.held.has('ArrowUp'),
+      brake: this.held.has('KeyS') || this.held.has('ArrowDown'),
+      left: this.held.has('KeyA') || this.held.has('ArrowLeft'),
+      right: this.held.has('KeyD') || this.held.has('ArrowRight'),
+      handbrake: this.held.has('Space'),
+      boost: this.held.has('ShiftLeft') || this.held.has('ShiftRight'),
+    };
+  }
+}

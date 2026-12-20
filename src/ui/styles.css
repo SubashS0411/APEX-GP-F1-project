@@ -1,0 +1,79 @@
+/* Apex Grand Prix motorsport telemetry styles */
+:root {
+  --gp-bg: #0E1116;
+  --gp-panel: rgba(14, 17, 22, 0.88);
+  --gp-panel-solid: #151A21;
+  --gp-border: rgba(255, 255, 255, 0.12);
+  --gp-cyan: #00E5FF;
+  --gp-red: #FF2A2A;
+  --gp-purple: #B026FF;
+  --gp-green: #22C55E;
+  --gp-amber: #F59E0B;
+  --gp-font: "Rajdhani", "Orbitron", "Bahnschrift", "DIN Alternate", "Segoe UI", Arial, sans-serif;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #0E1116;
+  color: #F4F6F9;
+  font-family: var(--gp-font);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.gp-panel {
+  background: var(--gp-panel);
+  border: 1px solid var(--gp-border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+.gp-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.gp-speed-vignette {
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0) 58%,
+    rgba(0, 229, 255, 0.14) 84%,
+    rgba(14, 17, 22, 0.56) 100%
+  );
+  transition: opacity 160ms ease-out;
+}
+
+.gp-btn-primary {
+  background: #FF2A2A;
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease;
+}
+.gp-btn-primary:hover {
+  background: #E02020;
+  transform: translateY(-1px);
+}
+.gp-btn-primary:active {
+  transform: translateY(0);
+}
+
+.gp-btn-secondary {
+  background: rgba(21, 26, 33, 0.94);
+  color: #EAECEF;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), border-color 120ms ease, background-color 120ms ease;
+}
+.gp-btn-secondary:hover {
+  background: rgba(34, 42, 54, 0.96);
+  border-color: rgba(0, 229, 255, 0.55);
+}
+
+.gp-start-light-on {
+  background: #FF2A2A;
+  box-shadow: 0 0 18px rgba(255, 42, 42, 0.95), inset 0 0 6px #FFD0D0;
+}
