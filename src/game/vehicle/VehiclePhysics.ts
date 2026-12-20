@@ -113,13 +113,25 @@ export function getMaxSteerAngle(speed: number): number {
  * Advances one vehicle by a fixed simulation step dt using a simplified bicycle model
  * with lateral grip limit, downforce, drifting, surface physics, boost, and barrier deflection.
  */
+export interface AeroAssistOptions {
+  /** Slipstream strength behind car ahead (0..1). */
+  slipstreamStrength?: number;
+  /** DRS overtaking aid active on straight within 1s gap. */
+  drsActive?: boolean;
+  /** Tyre compound + wear + weather lateral grip multiplier (default 1.0). */
+  gripMultiplier?: number;
+  /** Track wetness extra rolling drag (default 0). */
+  wetDragBonus?: number;
+}
+
 export function stepVehiclePhysics(
   state: VehiclePhysicsState,
   input: InputState,
   dt: number,
   trackInfo: TrackInfo,
   paceMultiplier = 1.0,
-  controlsLocked = false
+  controlsLocked = false,
+  aeroAssist?: AeroAssistOptions
 ): void {
   const cfg = CONFIG.vehicle;
   state.lastCollisionStrength = 0;
@@ -180,8 +192,12 @@ export function stepVehiclePhysics(
     state.boostEnergy = Math.min(1, state.boostEnergy + cfg.boostRechargeRate * dt);
   }
 
-  // DRS visually activates at high speed on straights or while boosting
-  state.isDrsActive = state.forwardSpeed > 56 && Math.abs(state.steerAngle) < 0.08 && !input.brake;
+  // DRS visually activates at high speed on straights or while overtaking DRS is active
+  const slipBonus = (aeroAssist?.slipstreamStrength ?? 0) * 4.4;
+  const drsOvertakeBonus = aeroAssist?.drsActive ? 6.2 : 0;
+  state.isDrsActive =
+    Boolean(aeroAssist?.drsActive) ||
+    (state.forwardSpeed > 56 && Math.abs(state.steerAngle) < 0.08 && !input.brake);
 
   // Car local basis vectors on XZ plane
   const fx = Math.sin(state.heading);
@@ -195,7 +211,9 @@ export function stepVehiclePhysics(
 
   // Longitudinal engine / brake force
   const effectiveMaxSpeed =
-    (cfg.maxSpeed + (state.isBoosting ? cfg.boostMaxSpeedBonus : 0)) * surf.speedCap * paceMultiplier;
+    (cfg.maxSpeed + (state.isBoosting ? cfg.boostMaxSpeedBonus : 0) + slipBonus + drsOvertakeBonus) *
+    surf.speedCap *
+    paceMultiplier;
   const speedFraction = Math.min(1, Math.max(0, fwdVel / Math.max(1, effectiveMaxSpeed)));
 
   let longAccel = 0;
@@ -220,7 +238,8 @@ export function stepVehiclePhysics(
   }
 
   // Rolling resistance + aerodynamic drag
-  const rollingDrag = (cfg.rollingResistance * surf.drag) * fwdVel;
+  const wetDrag = 1 + (aeroAssist?.wetDragBonus ?? 0) * 0.14;
+  const rollingDrag = (cfg.rollingResistance * surf.drag * wetDrag) * fwdVel;
   const aeroDrag = cfg.aeroDrag * fwdVel * Math.abs(fwdVel);
   longAccel -= rollingDrag + aeroDrag;
 
@@ -234,9 +253,10 @@ export function stepVehiclePhysics(
     fwdVel = -cfg.maxReverseSpeed;
   }
 
-  // Downforce boosts available lateral grip at high speed
+  // Downforce boosts available lateral grip at high speed; tyre wear/weather scales grip
+  const tyreGrip = aeroAssist?.gripMultiplier ?? 1.0;
   const downforceBonus = cfg.downforceGripFactor * fwdVel * fwdVel;
-  const gripBudget = (cfg.baseLateralGrip + downforceBonus) * surf.grip;
+  const gripBudget = (cfg.baseLateralGrip + downforceBonus) * surf.grip * tyreGrip;
   const rearGrip = gripBudget * (input.handbrake ? cfg.handbrakeRearGrip : cfg.rearGripMultiplier);
 
   // Bicycle-model angular turning rate
@@ -272,40 +292,49 @@ export function stepVehiclePhysics(
     latVel += -rawSteer * Math.min(14, Math.abs(fwdVel) * 0.25) * dt * (1 - cfg.driftFactor + 0.5);
   }
 
-  // Recombine velocity in world space
+  // Recombine velocity in world space (sub-stepped at 300+ km/h to prevent wall tunneling)
   state.vx = nfx * fwdVel + nrx * latVel;
   state.vz = nfz * fwdVel + nrz * latVel;
-  state.x += state.vx * dt;
-  state.z += state.vz * dt;
-
-  // Barrier collision check & smooth wall deflection (no sticking or tunneling)
   const maxAllowedLat = CONFIG.track.barrierHalfWidth - 1.1;
-  const newDx = state.x - trackInfo.px;
-  const newDz = state.z - trackInfo.pz;
-  const projectedLat = newDx * trackInfo.rx + newDz * trackInfo.rz;
+  const substeps = Math.hypot(state.vx, state.vz) > 55 ? 2 : 1;
+  const subDt = dt / substeps;
+  let finalLat = 0;
 
-  if (Math.abs(projectedLat) > maxAllowedLat) {
-    const side = Math.sign(projectedLat);
-    const excess = Math.abs(projectedLat) - maxAllowedLat;
-    // Push car cleanly inside barrier along normal
-    state.x -= trackInfo.rx * side * excess;
-    state.z -= trackInfo.rz * side * excess;
+  for (let s = 0; s < substeps; s++) {
+    state.x += state.vx * subDt;
+    state.z += state.vz * subDt;
 
-    const vDotNormal = state.vx * trackInfo.rx * side + state.vz * trackInfo.rz * side;
-    if (vDotNormal > 0) {
-      const impact = vDotNormal;
-      state.vx -= trackInfo.rx * side * (1 + cfg.barrierRestitution) * vDotNormal;
-      state.vz -= trackInfo.rz * side * (1 + cfg.barrierRestitution) * vDotNormal;
-      state.vx *= cfg.barrierSpeedLoss;
-      state.vz *= cfg.barrierSpeedLoss;
-      state.lastCollisionStrength = Math.min(1, impact / 22);
-      state.lastCollisionX = state.x + trackInfo.rx * side * 0.9;
-      state.lastCollisionZ = state.z + trackInfo.rz * side * 0.9;
+    const gdx = state.x - trackInfo.px;
+    const gdz = state.z - trackInfo.pz;
+    const projectedLat = gdx * trackInfo.rx + gdz * trackInfo.rz;
+
+    if (Math.abs(projectedLat) > maxAllowedLat) {
+      const side = Math.sign(projectedLat);
+      const excess = Math.abs(projectedLat) - maxAllowedLat;
+      // Push car cleanly inside barrier along normal
+      state.x -= trackInfo.rx * side * excess;
+      state.z -= trackInfo.rz * side * excess;
+
+      const vDotNormal = state.vx * trackInfo.rx * side + state.vz * trackInfo.rz * side;
+      if (vDotNormal > 0) {
+        const impact = vDotNormal;
+        state.vx -= trackInfo.rx * side * (1 + cfg.barrierRestitution) * vDotNormal;
+        state.vz -= trackInfo.rz * side * (1 + cfg.barrierRestitution) * vDotNormal;
+        state.vx *= cfg.barrierSpeedLoss;
+        state.vz *= cfg.barrierSpeedLoss;
+        const strength = Math.min(1, impact / 22);
+        if (strength > state.lastCollisionStrength) {
+          state.lastCollisionStrength = strength;
+          state.lastCollisionX = state.x + trackInfo.rx * side * 0.9;
+          state.lastCollisionZ = state.z + trackInfo.rz * side * 0.9;
+        }
+      }
+      finalLat = side * maxAllowedLat;
+    } else {
+      finalLat = projectedLat;
     }
-    state.lateralOffset = side * maxAllowedLat;
-  } else {
-    state.lateralOffset = projectedLat;
   }
+  state.lateralOffset = finalLat;
 
   // Update derived kinematics
   state.forwardSpeed = state.vx * nfx + state.vz * nfz;

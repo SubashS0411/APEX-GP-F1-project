@@ -6,6 +6,8 @@ const PREVENT_DEFAULT_CODES = new Set([
   'ArrowLeft',
   'ArrowRight',
   'Space',
+  'F3',
+  'F4',
 ]);
 
 /**
@@ -20,6 +22,10 @@ export class InputManager {
     camera: false,
     mute: false,
     start: false,
+    togglePerf: false,
+    toggleAiDebug: false,
+    boxPit: false,
+    cycleTyre: false,
   };
   private attached = false;
 
@@ -41,6 +47,14 @@ export class InputManager {
         this.queuedEdges.camera = true;
       } else if (code === 'KeyM') {
         this.queuedEdges.mute = true;
+      } else if (code === 'F3') {
+        this.queuedEdges.togglePerf = true;
+      } else if (code === 'F4') {
+        this.queuedEdges.toggleAiDebug = true;
+      } else if (code === 'KeyB') {
+        this.queuedEdges.boxPit = true;
+      } else if (code === 'KeyT') {
+        this.queuedEdges.cycleTyre = true;
       } else if (code === 'Enter' || code === 'Space') {
         this.queuedEdges.start = true;
       }
@@ -87,6 +101,10 @@ export class InputManager {
     this.queuedEdges.camera = false;
     this.queuedEdges.mute = false;
     this.queuedEdges.start = false;
+    this.queuedEdges.togglePerf = false;
+    this.queuedEdges.toggleAiDebug = false;
+    this.queuedEdges.boxPit = false;
+    this.queuedEdges.cycleTyre = false;
   }
 
   consumeEdges(): EdgeInputs {
@@ -96,6 +114,10 @@ export class InputManager {
     this.queuedEdges.camera = false;
     this.queuedEdges.mute = false;
     this.queuedEdges.start = false;
+    this.queuedEdges.togglePerf = false;
+    this.queuedEdges.toggleAiDebug = false;
+    this.queuedEdges.boxPit = false;
+    this.queuedEdges.cycleTyre = false;
     return out;
   }
 

@@ -1,7 +1,10 @@
+import { AI_CONFIG } from '../ai/aiConfig';
 import { CONFIG } from '../config';
 import type { CheckpointEvent } from '../track/Checkpoints';
-import type { StandingEntry } from '../types';
+import type { RaceToast, StandingEntry } from '../types';
 import type { Vehicle } from '../vehicle/Vehicle';
+import { PenaltySystem } from './PenaltySystem';
+import { PositionTracker } from './PositionTracker';
 
 export interface RaceBanner {
   text: string;
@@ -9,7 +12,16 @@ export interface RaceBanner {
   remaining: number;
 }
 
+interface ActiveToast {
+  toast: RaceToast;
+  remaining: number;
+}
+
 export class RaceManager {
+  readonly positionTracker = new PositionTracker();
+  readonly penalties = new PenaltySystem();
+
+  totalLaps: number = CONFIG.race.totalLaps;
   totalRaceTime = 0;
   countdownTimer = 0;
   countdownLights = 0;
@@ -20,11 +32,16 @@ export class RaceManager {
   overallBestSectors: (number | null)[] = [null, null, null];
   banner: RaceBanner | null = null;
   finishedSnapshot: StandingEntry[] = [];
+  private activeToasts: ActiveToast[] = [];
+  private nextToastId = 1;
   private lastCountdownLit = 0;
 
-  /** Fires optional audio cue when a countdown red light illuminates (1..5) or GO (0). */
   onCountdownCue?: (lightIndex: number) => void;
   onLapCompleted?: (isBest: boolean, isFinalLap: boolean) => void;
+
+  setTotalLaps(laps: number): void {
+    this.totalLaps = laps;
+  }
 
   reset(): void {
     this.totalRaceTime = 0;
@@ -37,12 +54,26 @@ export class RaceManager {
     this.overallBestSectors = [null, null, null];
     this.banner = null;
     this.finishedSnapshot = [];
+    this.activeToasts = [];
     this.lastCountdownLit = 0;
+    this.positionTracker.reset();
+    this.penalties.reset();
   }
 
-  /**
-   * Advances pre-race 5-light sequence. Returns true when lights go out and race begins.
-   */
+  emitToast = (text: string, subtext: string | undefined, tone: RaceToast['tone'], duration = 3.2): void => {
+    this.activeToasts.unshift({
+      toast: { id: this.nextToastId++, text, subtext, tone },
+      remaining: duration,
+    });
+    if (this.activeToasts.length > AI_CONFIG.maxToasts) {
+      this.activeToasts.length = AI_CONFIG.maxToasts;
+    }
+  };
+
+  getToasts(): RaceToast[] {
+    return this.activeToasts.map((t) => t.toast);
+  }
+
   updateCountdown(dt: number): boolean {
     this.countdownTimer += dt;
     const interval = CONFIG.race.countdownLightInterval;
@@ -54,7 +85,6 @@ export class RaceManager {
       this.onCountdownCue?.(lit);
     }
 
-    // Brief hold after 5th light before lights out -> GO
     if (this.countdownTimer >= interval * 5 + 0.72) {
       this.countdownLights = 0;
       this.showGo = true;
@@ -77,6 +107,12 @@ export class RaceManager {
       this.banner.remaining -= dt;
       if (this.banner.remaining <= 0) {
         this.banner = null;
+      }
+    }
+    for (let i = this.activeToasts.length - 1; i >= 0; i--) {
+      this.activeToasts[i].remaining -= dt;
+      if (this.activeToasts[i].remaining <= 0) {
+        this.activeToasts.splice(i, 1);
       }
     }
   }
@@ -127,11 +163,9 @@ export class RaceManager {
         isOverallBest = true;
       }
 
-      // Reset sector highlights at start of new lap
       car.sectorStates = ['none', 'none', 'none'];
 
-      // Check finish condition
-      if (car.lapTimes.length >= CONFIG.race.totalLaps) {
+      if (car.lapTimes.length >= this.totalLaps) {
         car.finished = true;
         car.finishTime = this.totalRaceTime;
         if (car.config.isPlayer) {
@@ -139,7 +173,7 @@ export class RaceManager {
         }
       } else if (car.config.isPlayer) {
         const nextLap = car.lapTimes.length + 1;
-        const isFinalLap = nextLap === CONFIG.race.totalLaps;
+        const isFinalLap = nextLap === this.totalLaps;
         if (isOverallBest || isNewPersonalBest) {
           this.showBanner(isFinalLap ? 'FINAL LAP · BEST LAP' : 'NEW BEST LAP', 'purple', 2.4);
         } else if (isFinalLap) {
@@ -152,57 +186,34 @@ export class RaceManager {
     return playerJustFinished;
   }
 
-  /**
-   * Computes sorted live race standings and estimated time gaps to the leader.
-   */
-  computeStandings(cars: Vehicle[], trackLength: number): StandingEntry[] {
-    const sorted = [...cars].sort((a, b) => {
-      if (a.finished && b.finished) {
-        return (a.finishTime ?? Infinity) - (b.finishTime ?? Infinity);
-      }
-      if (a.finished) return -1;
-      if (b.finished) return 1;
-      return b.progress.raceScore - a.progress.raceScore;
-    });
-
-    const leader = sorted[0];
-    const refSpeed = 58; // nominal gap estimate speed in m/s
-
-    return sorted.map((car, idx) => {
-      let gapSeconds = 0;
-      if (idx > 0) {
-        if (car.finished && leader.finished) {
-          gapSeconds = Math.max(0, (car.finishTime ?? 0) - (leader.finishTime ?? 0));
-        } else {
-          const scoreGap = Math.max(0, leader.progress.raceScore - car.progress.raceScore);
-          gapSeconds = (scoreGap * trackLength) / refSpeed;
-        }
-      }
-
-      return {
-        id: car.config.id,
-        position: idx + 1,
-        code: car.config.code,
-        name: car.config.name,
-        number: car.config.number,
-        team: car.config.team,
-        primaryColor: car.config.primaryColor,
-        compound: car.config.compound,
-        isPlayer: car.config.isPlayer,
-        lap: Math.min(CONFIG.race.totalLaps, car.finished ? CONFIG.race.totalLaps : car.lapTimes.length + 1),
-        gapSeconds,
-        totalTime: car.finished ? car.finishTime ?? this.totalRaceTime : this.totalRaceTime,
-        lastLapTime: car.lastLapTime,
-        bestLapTime: car.bestLapTime,
-        lapTimes: [...car.lapTimes],
-        hasFastestLap: car.config.id === this.overallBestDriverId && this.overallBestLap !== null,
-        finished: car.finished,
-      };
-    });
+  computeStandings(cars: Vehicle[], trackLength: number, dt = 0.016): StandingEntry[] {
+    return this.positionTracker.compute(
+      cars,
+      trackLength,
+      this.totalLaps,
+      this.totalRaceTime,
+      this.overallBestDriverId,
+      this.overallBestLap,
+      this.penalties,
+      dt,
+      this.emitToast,
+      false
+    );
   }
 
   freezeResults(cars: Vehicle[], trackLength: number): StandingEntry[] {
-    this.finishedSnapshot = this.computeStandings(cars, trackLength);
+    this.finishedSnapshot = this.positionTracker.compute(
+      cars,
+      trackLength,
+      this.totalLaps,
+      this.totalRaceTime,
+      this.overallBestDriverId,
+      this.overallBestLap,
+      this.penalties,
+      0,
+      undefined,
+      true
+    );
     return this.finishedSnapshot;
   }
 }

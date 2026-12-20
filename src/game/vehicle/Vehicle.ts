@@ -1,5 +1,6 @@
-import type { DriverConfig } from '../config';
+import type { DriverConfig, TyreCompound } from '../config';
 import type { CarProgress } from '../track/Checkpoints';
+import type { AIState } from '../types';
 import type { CarModelFactory, CarVisualRefs } from './CarModel';
 import { createPhysicsState, type VehiclePhysicsState } from './VehiclePhysics';
 
@@ -18,6 +19,33 @@ export class Vehicle {
   bestSectorTimes: (number | null)[] = [null, null, null];
   finished = false;
   finishTime: number | null = null;
+
+  /** Stage 3 AI & Race Intelligence state (also clean hook for Stage 4 pit/tyre/fuel) */
+  aiState: AIState = 'FOLLOW';
+  aiDefenseCommitted = false;
+  aiDefenseSide = 0;
+  aiTargetX = 0;
+  aiTargetY = 0;
+  aiTargetZ = 0;
+  aiTargetSpeedKmh = 0;
+  slipstreamActive = false;
+  drsAvailable = false;
+  overtakeCount = 0;
+  mistakeCount = 0;
+  collisionCount = 0;
+
+  /** Stage 4 Strategy state: tyres, fuel, and pit stops */
+  tyreCompound: TyreCompound;
+  tyreWear = 100;
+  fuel = 100;
+  pitStops = 0;
+  pitRequested = false;
+  targetCompound: TyreCompound;
+  pitTimer = 0;
+  pitCooldown = 0;
+
+  /** Brake disc heat glow intensity (0..1) */
+  private brakeHeat = 0;
 
   /** Interpolation snapshot for smooth 120Hz->60Hz rendering */
   prevX = 0;
@@ -39,11 +67,13 @@ export class Vehicle {
     initialProgress: CarProgress
   ) {
     this.config = config;
+    this.tyreCompound = config.compound;
+    this.targetCompound = config.compound;
     this.visual = factory.buildCar(config);
     this.physics = createPhysicsState(startX, startY, startZ, startHeading, startT);
     this.progress = initialProgress;
     this.capturePrevState();
-    this.syncVisuals(1, 0);
+    this.syncVisuals(1, 0, false);
   }
 
   capturePrevState(): void {
@@ -64,9 +94,27 @@ export class Vehicle {
     this.bestSectorTimes = [null, null, null];
     this.finished = false;
     this.finishTime = null;
+    this.aiState = 'FOLLOW';
+    this.aiDefenseCommitted = false;
+    this.aiDefenseSide = 0;
+    this.aiTargetSpeedKmh = 0;
+    this.slipstreamActive = false;
+    this.drsAvailable = false;
+    this.overtakeCount = 0;
+    this.mistakeCount = 0;
+    this.collisionCount = 0;
+    this.tyreCompound = this.config.compound;
+    this.targetCompound = this.config.compound;
+    this.tyreWear = 100;
+    this.fuel = 100;
+    this.pitStops = 0;
+    this.pitRequested = false;
+    this.pitTimer = 0;
+    this.pitCooldown = 0;
+    this.brakeHeat = 0;
     this.stuckTimer = 0;
     this.capturePrevState();
-    this.syncVisuals(1, 0);
+    this.syncVisuals(1, 0, false);
   }
 
   resetToPose(x: number, y: number, z: number, heading: number, trackT: number): void {
@@ -81,20 +129,20 @@ export class Vehicle {
     this.physics.forwardSpeed = 0;
     this.physics.lateralSpeed = 0;
     this.physics.trackT = trackT;
+    this.brakeHeat = 0;
     this.stuckTimer = 0;
     this.capturePrevState();
-    this.syncVisuals(1, 0);
+    this.syncVisuals(1, 0, false);
   }
 
   /**
    * Synchronizes Three.js car group with interpolated physics state.
    */
-  syncVisuals(alpha: number, elapsedSeconds: number): void {
+  syncVisuals(alpha: number, elapsedSeconds: number, nightLightsOn: boolean): void {
     const x = this.prevX + (this.physics.x - this.prevX) * alpha;
     const y = this.prevY + (this.physics.y - this.prevY) * alpha;
     const z = this.prevZ + (this.physics.z - this.prevZ) * alpha;
 
-    // Shortest angle interpolation
     let dH = this.physics.heading - this.prevHeading;
     while (dH > Math.PI) dH -= Math.PI * 2;
     while (dH < -Math.PI) dH += Math.PI * 2;
@@ -127,12 +175,22 @@ export class Vehicle {
       this.visual.boostFlame.visible = false;
     }
 
-    // Blink rear ERS/rain light when braking or charging
+    // Headlights at Sunset/Night
+    this.visual.headlightGlow.visible = nightLightsOn;
+    this.visual.headlightMat.emissiveIntensity = nightLightsOn ? 3.2 : 0.2;
+
+    // Brake disc glowing orange-red under heavy braking at speed
+    const isHardBrake = this.physics.brakeValue > 0.2 && this.physics.speed > 12;
+    const targetHeat = isHardBrake ? 1.0 : 0.0;
+    this.brakeHeat += (targetHeat - this.brakeHeat) * (isHardBrake ? 0.18 : 0.04);
+    this.visual.brakeDiscMat.emissiveIntensity = this.brakeHeat * 2.6;
+
+    // Rear brake / rain light
     const braking = this.physics.brakeValue > 0.1;
     this.visual.rearLightMat.emissiveIntensity = braking
-      ? 2.8
+      ? 3.4
       : Math.sin(elapsedSeconds * 16) > 0.2
-        ? 1.1
+        ? (nightLightsOn ? 1.8 : 1.1)
         : 0.25;
   }
 }

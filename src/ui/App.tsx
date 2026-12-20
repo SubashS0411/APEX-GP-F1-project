@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { CONFIG } from '../game/config';
+import { CONFIG, type TyreCompound } from '../game/config';
+import type { WeatherMode } from '../game/effects/WeatherSystem';
 import { GameEngine } from '../game/GameEngine';
-import type { GraphicsQuality, HudSnapshot } from '../game/types';
+import type { DifficultyLevel, GraphicsQuality, GridPreference, HudSnapshot, TimeOfDay } from '../game/types';
 import { FinishScreen } from './FinishScreen';
 import { HUD } from './HUD';
 import { IntroScreen } from './IntroScreen';
@@ -18,14 +19,19 @@ const INITIAL_HUD: HudSnapshot = {
   rpm: CONFIG.vehicle.minRpm,
   maxRpm: CONFIG.vehicle.maxRpm,
   rpmRatio: 0,
+  throttlePct: 0,
+  brakePct: 0,
   boostEnergy: 1,
   isBoosting: false,
   isHandbraking: false,
   isDrsActive: false,
+  drsAvailable: false,
+  slipstreamActive: false,
   surface: 'asphalt',
+  telemetry: [],
   countdownLights: 0,
   showGo: false,
-  position: CONFIG.race.playerGridSlot,
+  position: CONFIG.drivers.length,
   totalCars: CONFIG.drivers.length,
   lap: 1,
   totalLaps: CONFIG.race.totalLaps,
@@ -37,15 +43,41 @@ const INITIAL_HUD: HudSnapshot = {
   sectorStates: ['none', 'none', 'none'],
   activeSector: 0,
   standings: [],
+  trackWarnings: 0,
+  penaltySeconds: 0,
+  toasts: [],
   wrongWay: false,
   offTrack: false,
   bannerText: null,
   bannerTone: null,
   cameraMode: 'chase',
   graphicsQuality: 'high',
+  timeOfDay: 'midday',
+  difficulty: 'pro',
+  gridPreference: 'back',
+  aiDebugEnabled: false,
   muted: false,
+  weatherMode: 'dynamic',
+  weatherPhase: 'dry',
+  rainIntensity: 0,
+  trackWetness: 0,
+  tyreCompound: 'S',
+  tyreWear: 100,
+  fuel: 100,
+  pitRequested: false,
+  targetCompound: 'S',
+  pitTimer: 0,
+  inPitWindow: false,
+  startingCompound: 'S',
   minimapCars: [],
   results: [],
+  perf: {
+    fps: 60,
+    drawCalls: 0,
+    triangles: 0,
+    showOverlay: false,
+    suggestLowerQuality: false,
+  },
 };
 
 export function GameApp() {
@@ -88,10 +120,18 @@ export function GameApp() {
   const handleToggleMute = () => engineRef.current?.toggleMute();
   const handleResetCar = () => engineRef.current?.resetPlayerToTrack();
   const handleChangeQuality = (q: GraphicsQuality) => engineRef.current?.setGraphicsQuality(q);
+  const handleChangeTimeOfDay = (tod: TimeOfDay) => engineRef.current?.setTimeOfDay(tod);
+  const handleChangeDifficulty = (d: DifficultyLevel) => engineRef.current?.setDifficulty(d);
+  const handleChangeLaps = (laps: number) => engineRef.current?.setTotalLaps(laps);
+  const handleChangeGrid = (pref: GridPreference) => engineRef.current?.setGridPreference(pref);
+  const handleChangeWeather = (mode: WeatherMode) => engineRef.current?.setWeatherMode(mode);
+  const handleChangeCompound = (compound: TyreCompound) => engineRef.current?.setStartingCompound(compound);
+  const handleTogglePit = () => engineRef.current?.togglePitRequest();
+  const handleCycleTyre = () => engineRef.current?.cycleTargetCompound();
+  const handleDismissQualitySuggestion = () => engineRef.current?.dismissQualitySuggestion();
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#0E1116]">
-      {/* Isolated WebGL canvas mount — never torn down by React HUD updates */}
       <div
         ref={mountRef}
         data-testid="game-canvas-container"
@@ -102,7 +142,25 @@ export function GameApp() {
         <LoadingScreen progress={hud.loadingProgress} stage={hud.loadingStage} />
       )}
 
-      {hud.phase === 'title' && <IntroScreen onStart={handleStart} />}
+      {hud.phase === 'title' && (
+        <IntroScreen
+          timeOfDay={hud.timeOfDay}
+          graphicsQuality={hud.graphicsQuality}
+          difficulty={hud.difficulty}
+          totalLaps={hud.totalLaps}
+          gridPreference={hud.gridPreference}
+          weatherMode={hud.weatherMode}
+          startingCompound={hud.startingCompound}
+          onChangeTimeOfDay={handleChangeTimeOfDay}
+          onChangeQuality={handleChangeQuality}
+          onChangeDifficulty={handleChangeDifficulty}
+          onChangeLaps={handleChangeLaps}
+          onChangeGrid={handleChangeGrid}
+          onChangeWeather={handleChangeWeather}
+          onChangeCompound={handleChangeCompound}
+          onStart={handleStart}
+        />
+      )}
 
       {(hud.phase === 'countdown' || hud.phase === 'racing' || hud.phase === 'paused') && (
         <HUD
@@ -112,18 +170,24 @@ export function GameApp() {
           onToggleCamera={handleToggleCamera}
           onToggleMute={handleToggleMute}
           onResetCar={handleResetCar}
+          onChangeQuality={handleChangeQuality}
+          onDismissQualitySuggestion={handleDismissQualitySuggestion}
+          onTogglePit={handleTogglePit}
+          onCycleTyre={handleCycleTyre}
         />
       )}
 
       {hud.phase === 'paused' && (
         <PauseMenu
           graphicsQuality={hud.graphicsQuality}
+          timeOfDay={hud.timeOfDay}
           muted={hud.muted}
           onResume={handlePause}
           onRestart={handleRestart}
           onMainMenu={handleMainMenu}
           onToggleMute={handleToggleMute}
           onChangeQuality={handleChangeQuality}
+          onChangeTimeOfDay={handleChangeTimeOfDay}
         />
       )}
 

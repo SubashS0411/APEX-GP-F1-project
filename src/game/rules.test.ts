@@ -1,8 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { RacingLine } from './ai/RacingLine';
 import { CONFIG } from './config';
+import { PenaltySystem } from './race/PenaltySystem';
+import { PositionTracker } from './race/PositionTracker';
 import { CheckpointSystem } from './track/Checkpoints';
 import { TrackGenerator } from './track/TrackGenerator';
+import type { Vehicle } from './vehicle/Vehicle';
+import { CollisionSystem } from './vehicle/CollisionSystem';
+import { getFuelPaceFactor, stepFuelLoad } from './vehicle/FuelModel';
+import { getNextCompound, getTyreGripMultiplier, getTyrePaceMultiplier, stepTyreWear } from './vehicle/TyreModel';
+import { WeatherSystem } from './effects/WeatherSystem';
+import { isInPitWindow, PIT_STOP_DURATION, updateCarPitStop } from './race/PitStopSystem';
 import { computeGearAndRpm, createPhysicsState, getMaxSteerAngle, resolveCarCollision, stepVehiclePhysics } from './vehicle/VehiclePhysics';
 
 const idleInput = {
@@ -108,3 +117,224 @@ test('Barrier deflection prevents escaping track and car-to-car collision separa
   assert.ok(hit.strength > 0);
   assert.ok(Math.abs(b.x - a.x) >= CONFIG.vehicle.collisionRadius * 2 - 0.01);
 });
+
+test('RacingLine computes slower corner speeds, braking zones, and smooth apex variants', () => {
+  const track = new TrackGenerator(600);
+  const line = new RacingLine(track);
+
+  let minSpeed = Infinity;
+  let maxSpeed = 0;
+  let brakingCount = 0;
+  for (let i = 0; i < line.sampleCount; i++) {
+    const t = i / line.sampleCount;
+    const v = line.getSpeedAt(t, 'normal');
+    if (v < minSpeed) minSpeed = v;
+    if (v > maxSpeed) maxSpeed = v;
+    if (line.isBrakingAt(t, 'normal')) brakingCount++;
+  }
+
+  assert.ok(maxSpeed > minSpeed + 18, 'Straights must have significantly higher target speed than corners');
+  assert.ok(brakingCount > 10, 'Backward braking pass must mark braking zones ahead of corners');
+
+  const tgt = line.getTarget(0.1, 20, 1.5, 'late');
+  assert.ok(Number.isFinite(tgt.x) && Number.isFinite(tgt.z) && tgt.targetSpeed > 15);
+  assert.ok(Math.abs(tgt.baseLateral) <= CONFIG.track.roadWidth * 0.5);
+});
+
+test('OBB CollisionSystem separates overlapping cars, applies spin torque, and logs rear-end aggressor', () => {
+  const cs = new CollisionSystem();
+
+  // Rear-end nose-to-tail high closing speed: A behind B along +Z
+  const a = createPhysicsState(0, 0, 0, 0, 0);
+  const b = createPhysicsState(0.4, 0, 3.6, 0, 0.01);
+  a.vx = 0;
+  a.vz = 55;
+  b.vx = 0;
+  b.vz = 30;
+
+  const hit = cs.resolvePair(a, b, 'carA', 'carB', 12.5, true);
+  assert.equal(hit.collided, true);
+  assert.ok(hit.strength > 0.3, 'Strong impact should register');
+  assert.equal(hit.aggressorSide, -1, 'Rear car A should be flagged as aggressor');
+  assert.equal(cs.log.length, 1);
+  assert.equal(cs.log[0].aggressorId, 'carA');
+  assert.ok(b.z - a.z > 3.6, 'Overlapping cars must be separated along MTV');
+  assert.ok(a.angularVelocity !== 0 || b.angularVelocity !== 0, 'Offset hit must apply angular spin torque');
+});
+
+test('PenaltySystem issues +5s after 3 debounced track-limits warnings and penalizes collision aggressor', () => {
+  const ps = new PenaltySystem();
+  const toasts: string[] = [];
+  const emit = (text: string) => toasts.push(text);
+
+  const mockCar = (id: string, isPlayer: boolean) =>
+    ({
+      config: { id, code: id.toUpperCase(), isPlayer },
+      physics: { lateralOffset: 0, speed: 40, surface: 'asphalt' },
+    }) as unknown as Vehicle;
+
+  const player = mockCar('player', true);
+  const ai = mockCar('ai-1', false);
+
+  for (let w = 1; w <= 3; w++) {
+    player.physics.lateralOffset = CONFIG.track.roadWidth * 0.5 + 1.8;
+    player.physics.surface = 'runoff';
+    ps.updateTrackLimits(player, w * 6, emit);
+    // Return inside white lines to clear latch
+    player.physics.lateralOffset = 0;
+    player.physics.surface = 'asphalt';
+    ps.updateTrackLimits(player, w * 6 + 1, emit);
+  }
+
+  assert.equal(ps.getWarnings('player'), 3);
+  assert.equal(ps.getPenaltySeconds('player'), 5);
+  assert.ok(toasts.some((t) => t.includes('TIME PENALTY')));
+
+  ps.recordRearCollisionPenalty(ai, player, 30, emit);
+  assert.equal(ps.getPenaltySeconds('ai-1'), 5);
+});
+
+test('PositionTracker ranks cars by raceScore, computes intervals & lapped status, and emits overtake toast', () => {
+  const pt = new PositionTracker();
+  const ps = new PenaltySystem();
+  const toasts: string[] = [];
+  const emit = (text: string) => toasts.push(text);
+
+  const makeCar = (id: string, code: string, isPlayer: boolean, raceScore: number) =>
+    ({
+      config: { id, code, name: code, number: 1, team: 'Apex', primaryColor: '#fff', compound: 'S', isPlayer },
+      progress: { raceScore },
+      lapTimes: [],
+      lastLapTime: null,
+      bestLapTime: null,
+      finished: false,
+      finishTime: null,
+      overtakeCount: 0,
+    }) as unknown as Vehicle;
+
+  const leader = makeCar('ai-1', 'VAN', false, 2.35);
+  const player = makeCar('player', 'DRV', true, 1.32);
+
+  const s1 = pt.compute([player, leader], 3000, 3, 5.0, null, null, ps, 0.1, emit, false);
+  assert.equal(s1[0].id, 'ai-1');
+  assert.equal(s1[1].id, 'player');
+  assert.equal(s1[1].lapsDown, 1);
+  assert.ok(s1[1].intervalSeconds > 0);
+
+  // Player overtakes leader
+  player.progress.raceScore = 2.40;
+  const s2 = pt.compute([player, leader], 3000, 3, 9.0, null, null, ps, 0.1, emit, false);
+  assert.equal(s2[0].id, 'player');
+  assert.equal(s2[0].positionDelta, 1);
+  assert.ok(toasts.some((t) => t.includes('P2 → P1')));
+});
+
+test('TyreModel handles compound wear rates, wet grip blending, and sub-30% wear cliff', () => {
+  assert.equal(getNextCompound('S'), 'M');
+  assert.equal(getNextCompound('M'), 'H');
+  assert.equal(getNextCompound('H'), 'W');
+  assert.equal(getNextCompound('W'), 'S');
+
+  // Soft wears significantly faster than Hard at identical pace
+  const softAfter = stepTyreWear(100, 'S', 10, 55, false, false, false, 0, 3);
+  const hardAfter = stepTyreWear(100, 'H', 10, 55, false, false, false, 0, 3);
+  assert.ok(softAfter < hardAfter, 'Soft compound should wear faster than Hard');
+
+  // Wet tyres degrade faster when overheating on a dry track
+  const wetDryWear = 100 - stepTyreWear(100, 'W', 10, 55, false, false, false, 0, 3);
+  const wetRainWear = 100 - stepTyreWear(100, 'W', 10, 55, false, false, false, 0.9, 3);
+  assert.ok(wetDryWear > wetRainWear * 1.8, 'Wet tyres should overheat and wear rapidly on dry asphalt');
+
+  // Wet outperforms slicks dramatically at high track wetness
+  const wetGripInRain = getTyreGripMultiplier('W', 90, 0.9);
+  const softGripInRain = getTyreGripMultiplier('S', 90, 0.9);
+  assert.ok(wetGripInRain > softGripInRain + 0.25, 'Wet tyres must outperform Soft slicks in heavy rain');
+  assert.ok(getTyrePaceMultiplier('W', 90, 0.9) > getTyrePaceMultiplier('S', 90, 0.9));
+
+  // Sub-30% wear cliff reduces grip sharply
+  const freshGrip = getTyreGripMultiplier('M', 100, 0);
+  const midGrip = getTyreGripMultiplier('M', 40, 0);
+  const cliffGrip = getTyreGripMultiplier('M', 10, 0);
+  assert.ok(freshGrip > midGrip);
+  assert.ok(midGrip - cliffGrip > freshGrip - midGrip, 'Drop from 40% to 10% should exceed mild 100% to 40% drop');
+});
+
+test('FuelModel burns under throttle/boost, rewards lighter tanks, and enters limp mode when empty', () => {
+  const afterCruise = stepFuelLoad(100, 0.3, false, 10, 3);
+  const afterFull = stepFuelLoad(100, 1.0, false, 10, 3);
+  const afterBoost = stepFuelLoad(100, 1.0, true, 10, 3);
+  assert.ok(afterCruise > afterFull && afterFull > afterBoost, 'Higher throttle and boost must burn more fuel');
+
+  assert.ok(getFuelPaceFactor(15) > getFuelPaceFactor(95), 'Lighter fuel load should give faster pace');
+  assert.equal(getFuelPaceFactor(0), 0.52, 'Empty tank must trigger 0.52x limp mode');
+});
+
+test('WeatherSystem supports clear, rain, and full dynamic dry→overcast→rain→drying cycle', () => {
+  const ws = new WeatherSystem();
+
+  ws.setMode('clear');
+  ws.update(20);
+  assert.equal(ws.phase, 'dry');
+  assert.equal(ws.rainIntensity, 0);
+  assert.equal(ws.trackWetness, 0);
+
+  ws.setMode('rain');
+  ws.update(5);
+  assert.equal(ws.phase, 'rain');
+  assert.ok(ws.rainIntensity > 0.7 && ws.trackWetness > 0.85, 'Rain mode must keep high wetness');
+
+  ws.setMode('dynamic');
+  const seen = new Set<string>([ws.phase]);
+  for (let i = 0; i < 145; i++) {
+    ws.update(1);
+    seen.add(ws.phase);
+  }
+  assert.deepEqual(
+    ['dry', 'overcast', 'rain', 'drying'].every((p) => seen.has(p)),
+    true,
+    `Dynamic cycle should visit all 4 phases, saw: ${Array.from(seen).join(', ')}`
+  );
+});
+
+test('PitStopSystem triggers 2.6s pit service in window and completes compound swap & refuel', () => {
+  assert.equal(isInPitWindow(0.95), true);
+  assert.equal(isInPitWindow(0.05), true);
+  assert.equal(isInPitWindow(0.5), false);
+
+  const toasts: string[] = [];
+  const emit = (text: string) => toasts.push(text);
+
+  const player = {
+    config: { id: 'player', isPlayer: true, compound: 'S' },
+    physics: { trackT: 0.92, speed: 30, vx: 0, vz: 30, forwardSpeed: 30, lateralSpeed: 0 },
+    visual: { root: { userData: {} as Record<string, unknown> } },
+    tyreCompound: 'S',
+    tyreWear: 24,
+    fuel: 16,
+    pitStops: 0,
+    pitRequested: true,
+    targetCompound: 'W',
+    pitTimer: 0,
+    pitCooldown: 0,
+    finished: false,
+    lapTimes: [42],
+  } as unknown as Vehicle;
+
+  // Entering pit window starts 2.6s stationary service
+  updateCarPitStop(player, 0.1, 0.8, 3, emit);
+  assert.equal(player.pitTimer, PIT_STOP_DURATION);
+  assert.equal(player.physics.speed, 0);
+  assert.ok(toasts.some((t) => t.includes('BOXING')));
+
+  // Advance past stop duration
+  updateCarPitStop(player, PIT_STOP_DURATION + 0.1, 0.8, 3, emit);
+  assert.equal(player.pitTimer, 0);
+  assert.equal(player.tyreCompound, 'W');
+  assert.equal(player.tyreWear, 100);
+  assert.equal(player.fuel, 100);
+  assert.equal(player.pitStops, 1);
+  assert.equal(player.pitRequested, false);
+  assert.equal(player.visual.root.userData.lastCompound, 'W');
+  assert.ok(toasts.some((t) => t.includes('PIT STOP')));
+});
+

@@ -1,4 +1,5 @@
 import type { TyreCompound } from './config';
+import type { WeatherMode, WeatherPhase } from './effects/WeatherSystem';
 
 export type GamePhase =
   | 'loading'
@@ -10,9 +11,53 @@ export type GamePhase =
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'runoff' | 'grass' | 'gravel';
 
-export type GraphicsQuality = 'high' | 'low';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+
+export type TimeOfDay = 'midday' | 'golden' | 'sunset' | 'night';
+
+export type DifficultyLevel = 'rookie' | 'pro' | 'legend';
+
+export type GridPreference = 'front' | 'middle' | 'back';
 
 export type CameraMode = 'chase' | 'cockpit';
+
+export type AIState =
+  | 'FOLLOW'
+  | 'PREPARE_OVERTAKE'
+  | 'OVERTAKING'
+  | 'DEFENDING'
+  | 'RECOVER';
+
+export interface RaceToast {
+  id: number;
+  text: string;
+  subtext?: string;
+  tone: 'cyan' | 'purple' | 'amber' | 'red' | 'green';
+}
+
+export interface CollisionEvent {
+  aId: string;
+  bId: string;
+  time: number;
+  severity: number;
+  closingSpeed: number;
+  aggressorId: string | null;
+}
+
+export interface TelemetrySample {
+  t: number;
+  speed: number;
+  throttle: number;
+  brake: number;
+}
+
+export interface PerfStats {
+  fps: number;
+  drawCalls: number;
+  triangles: number;
+  showOverlay: boolean;
+  suggestLowerQuality: boolean;
+}
 
 export interface TrackSample {
   t: number;
@@ -75,7 +120,16 @@ export interface StandingEntry {
   compound: TyreCompound;
   isPlayer: boolean;
   lap: number;
+  lapsDown: number;
   gapSeconds: number;
+  intervalSeconds: number;
+  positionDelta: number;
+  penaltySeconds: number;
+  trackWarnings: number;
+  overtakes: number;
+  tyreHealth: number;
+  pitStops: number;
+  isInPit: boolean;
   totalTime: number;
   lastLapTime: number | null;
   bestLapTime: number | null;
@@ -95,11 +149,16 @@ export interface HudSnapshot {
   rpm: number;
   maxRpm: number;
   rpmRatio: number;
+  throttlePct: number;
+  brakePct: number;
   boostEnergy: number;
   isBoosting: boolean;
   isHandbraking: boolean;
   isDrsActive: boolean;
+  drsAvailable: boolean;
+  slipstreamActive: boolean;
   surface: SurfaceType;
+  telemetry: TelemetrySample[];
 
   /** Race timing & position */
   countdownLights: number;
@@ -116,6 +175,9 @@ export interface HudSnapshot {
   sectorStates: ('none' | 'green' | 'purple' | 'yellow')[];
   activeSector: number;
   standings: StandingEntry[];
+  trackWarnings: number;
+  penaltySeconds: number;
+  toasts: RaceToast[];
 
   /** Status warnings / banners */
   wrongWay: boolean;
@@ -126,9 +188,29 @@ export interface HudSnapshot {
   /** Settings & UI sync */
   cameraMode: CameraMode;
   graphicsQuality: GraphicsQuality;
+  timeOfDay: TimeOfDay;
+  difficulty: DifficultyLevel;
+  gridPreference: GridPreference;
+  aiDebugEnabled: boolean;
   muted: boolean;
+
+  /** Stage 4 Strategy & Dynamic Weather */
+  weatherMode: WeatherMode;
+  weatherPhase: WeatherPhase;
+  rainIntensity: number;
+  trackWetness: number;
+  tyreCompound: TyreCompound;
+  tyreWear: number;
+  fuel: number;
+  pitRequested: boolean;
+  targetCompound: TyreCompound;
+  pitTimer: number;
+  inPitWindow: boolean;
+  startingCompound: TyreCompound;
+
   minimapCars: MinimapCar[];
   results: StandingEntry[];
+  perf: PerfStats;
 }
 
 export interface InputState {
@@ -146,4 +228,8 @@ export interface EdgeInputs {
   camera: boolean;
   mute: boolean;
   start: boolean;
+  togglePerf: boolean;
+  toggleAiDebug: boolean;
+  boxPit: boolean;
+  cycleTyre: boolean;
 }

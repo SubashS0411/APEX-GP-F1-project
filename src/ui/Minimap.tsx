@@ -46,8 +46,8 @@ export function Minimap({ points, cars }: MinimapProps) {
   if (!layout) return null;
 
   return (
-    <div className="gp-panel p-1.5" aria-label="Circuit Minimap">
-      <svg viewBox={`0 0 ${layout.size} ${layout.size}`} className="w-[126px] h-[126px] md:w-[144px] md:h-[144px] block">
+    <div className="gp-panel w-[178px] md:w-[196px] p-1.5 flex items-center justify-center" aria-label="Circuit Minimap">
+      <svg viewBox={`0 0 ${layout.size} ${layout.size}`} className="w-[140px] h-[140px] md:w-[152px] md:h-[152px] block">
         <path
           d={layout.d}
           fill="none"

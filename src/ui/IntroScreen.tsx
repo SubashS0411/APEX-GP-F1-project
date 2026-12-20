@@ -1,9 +1,66 @@
 import { useState } from 'react';
 import { Keyboard, Play, X } from 'lucide-react';
+import { AI_CONFIG } from '../game/ai/aiConfig';
+import type { TyreCompound } from '../game/config';
+import type { WeatherMode } from '../game/effects/WeatherSystem';
+import type { DifficultyLevel, GraphicsQuality, GridPreference, TimeOfDay } from '../game/types';
 
 interface IntroScreenProps {
+  timeOfDay: TimeOfDay;
+  graphicsQuality: GraphicsQuality;
+  difficulty: DifficultyLevel;
+  totalLaps: number;
+  gridPreference: GridPreference;
+  weatherMode: WeatherMode;
+  startingCompound: TyreCompound;
+  onChangeTimeOfDay: (tod: TimeOfDay) => void;
+  onChangeQuality: (q: GraphicsQuality) => void;
+  onChangeDifficulty: (d: DifficultyLevel) => void;
+  onChangeLaps: (laps: number) => void;
+  onChangeGrid: (grid: GridPreference) => void;
+  onChangeWeather: (w: WeatherMode) => void;
+  onChangeCompound: (c: TyreCompound) => void;
   onStart: () => void;
 }
+
+const TIME_OPTIONS: { id: TimeOfDay; label: string }[] = [
+  { id: 'midday', label: 'Midday' },
+  { id: 'golden', label: 'Golden' },
+  { id: 'sunset', label: 'Sunset' },
+  { id: 'night', label: 'Night' },
+];
+
+const QUALITY_OPTIONS: { id: GraphicsQuality; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
+];
+
+const DIFFICULTY_OPTIONS: { id: DifficultyLevel; label: string }[] = [
+  { id: 'rookie', label: 'Rookie' },
+  { id: 'pro', label: 'Pro' },
+  { id: 'legend', label: 'Legend' },
+];
+
+const GRID_OPTIONS: { id: GridPreference; label: string }[] = [
+  { id: 'front', label: 'Front (P2)' },
+  { id: 'middle', label: 'Mid (P4)' },
+  { id: 'back', label: 'Back (P8)' },
+];
+
+const WEATHER_OPTIONS: { id: WeatherMode; label: string }[] = [
+  { id: 'clear', label: 'Clear' },
+  { id: 'dynamic', label: 'Dynamic' },
+  { id: 'rain', label: 'Rain' },
+];
+
+const COMPOUND_OPTIONS: { id: TyreCompound; label: string; color: string }[] = [
+  { id: 'S', label: 'Soft', color: '#FF2A2A' },
+  { id: 'M', label: 'Med', color: '#FFD000' },
+  { id: 'H', label: 'Hard', color: '#F4F6F9' },
+  { id: 'W', label: 'Wet', color: '#38BDF8' },
+];
 
 const CONTROLS = [
   { keys: 'W / Up', action: 'Accelerate' },
@@ -11,18 +68,37 @@ const CONTROLS = [
   { keys: 'A / D or Left / Right', action: 'Steer' },
   { keys: 'Space', action: 'Handbrake / Drift' },
   { keys: 'Shift', action: 'Boost / ERS' },
+  { keys: 'B', action: 'Box / Request Pit Stop' },
+  { keys: 'T', action: 'Cycle Next Tyre Compound' },
   { keys: 'C', action: 'Toggle Chase / Cockpit Cam' },
   { keys: 'R', action: 'Reset Car to Track' },
   { keys: 'P / Esc', action: 'Pause' },
   { keys: 'M', action: 'Mute / Unmute Audio' },
+  { keys: 'F3', action: 'Toggle FPS / Perf Overlay' },
+  { keys: 'F4', action: 'Toggle AI Racing Line Debug' },
 ];
 
-export function IntroScreen({ onStart }: IntroScreenProps) {
+export function IntroScreen({
+  timeOfDay,
+  graphicsQuality,
+  difficulty,
+  totalLaps,
+  gridPreference,
+  weatherMode,
+  startingCompound,
+  onChangeTimeOfDay,
+  onChangeQuality,
+  onChangeDifficulty,
+  onChangeLaps,
+  onChangeGrid,
+  onChangeWeather,
+  onChangeCompound,
+  onStart,
+}: IntroScreenProps) {
   const [showControls, setShowControls] = useState(false);
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between pointer-events-none">
-      {/* Subtle side scrim so live sunlit circuit stays vibrant and legible */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
@@ -31,7 +107,6 @@ export function IntroScreen({ onStart }: IntroScreenProps) {
         }}
       />
 
-      {/* Top-left title lockup & primary CTA over calm negative space */}
       <main className="relative z-10 flex flex-1 items-center px-8 md:px-16">
         <div className="max-w-lg pointer-events-auto">
           <svg
@@ -56,9 +131,180 @@ export function IntroScreen({ onStart }: IntroScreenProps) {
             <rect x="4" y="100" width="210" height="4" fill="#00E5FF" />
           </svg>
 
-          <p className="text-sm md:text-base text-slate-200 tracking-wide mb-7 max-w-md">
-            Three laps. Four open-wheel contenders. Full-throttle circuit racing built procedurally in real time.
+          <p className="text-sm md:text-base text-slate-200 tracking-wide mb-4 max-w-md">
+            Eight open-wheel contenders. Strategic AI racing, slipstream battles, and procedural circuit physics.
           </p>
+
+          {/* Race Settings & Visual Selectors */}
+          <div className="flex flex-col gap-2.5 mb-5 max-w-sm">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
+                  Difficulty
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {DIFFICULTY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-difficulty={opt.id}
+                      onClick={() => onChangeDifficulty(opt.id)}
+                      className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                        difficulty === opt.id
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
+                  Race Laps
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {AI_CONFIG.lapOptions.map((laps) => (
+                    <button
+                      key={laps}
+                      type="button"
+                      data-laps={laps}
+                      onClick={() => onChangeLaps(laps)}
+                      className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                        totalLaps === laps
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      {laps}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
+                Starting Grid
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {GRID_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-grid={opt.id}
+                    onClick={() => onChangeGrid(opt.id)}
+                    className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                      gridPreference === opt.id
+                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                        : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
+                  Weather
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {WEATHER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-weather={opt.id}
+                      onClick={() => onChangeWeather(opt.id)}
+                      className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                        weatherMode === opt.id
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
+                  Starting Tyre
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {COMPOUND_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-compound={opt.id}
+                      onClick={() => onChangeCompound(opt.id)}
+                      className={`py-1.5 text-[10px] font-black tracking-wider uppercase cursor-pointer border transition-colors ${
+                        startingCompound === opt.id
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      {startingCompound !== opt.id && (
+                        <span className="mr-0.5" style={{ color: opt.color }}>●</span>
+                      )}
+                      {opt.id}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
+                Time of Day
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {TIME_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-tod={opt.id}
+                    onClick={() => onChangeTimeOfDay(opt.id)}
+                    className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                      timeOfDay === opt.id
+                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                        : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-300 mb-1">
+                Graphics Quality
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {QUALITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-quality={opt.id}
+                    onClick={() => onChangeQuality(opt.id)}
+                    className={`py-1.5 text-[10px] font-bold tracking-wider uppercase cursor-pointer border transition-colors ${
+                      graphicsQuality === opt.id
+                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                        : 'bg-[#0E1116]/90 text-slate-200 border-white/15 hover:border-white/40'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -83,7 +329,6 @@ export function IntroScreen({ onStart }: IntroScreenProps) {
         </div>
       </main>
 
-      {/* Optional Controls overlay panel */}
       {showControls && (
         <div
           className="fixed right-6 md:right-12 top-1/2 -translate-y-1/2 z-40 gp-panel w-[min(340px,90vw)] p-5 pointer-events-auto"
@@ -116,9 +361,8 @@ export function IntroScreen({ onStart }: IntroScreenProps) {
         </div>
       )}
 
-      {/* Flat single-line control hint in bottom safe margin */}
       <footer className="relative z-10 px-8 md:px-16 pb-5 text-xs tracking-wider text-slate-200/90">
-        W/↑ Accelerate · S/↓ Brake · A/D Steer · Space Drift · Shift Boost · C Camera · P Pause · R Reset
+        W/↑ Gas · S/↓ Brake · A/D Steer · Space Drift · Shift ERS · B Box · T Tyre · C Cam · P Pause · F3 Perf · F4 AI
       </footer>
     </div>
   );

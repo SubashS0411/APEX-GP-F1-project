@@ -10,7 +10,7 @@ interface FinishScreenProps {
 
 export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenProps) {
   const player = results.find((r) => r.isPlayer);
-  const pos = player?.position ?? 4;
+  const pos = player?.position ?? (results.length || 8);
 
   return (
     <div
@@ -18,7 +18,7 @@ export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenP
       role="dialog"
       aria-label="Race Results"
     >
-      <div className="gp-panel w-[min(640px,95vw)] p-6">
+      <div className="gp-panel w-[min(760px,96vw)] max-h-[92vh] overflow-y-auto p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4 mb-5">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 bg-[#FF2A2A] flex items-center justify-center">
@@ -45,7 +45,7 @@ export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenP
 
         {/* Player Per-Lap Times */}
         {player && player.lapTimes.length > 0 && (
-          <div className="grid grid-cols-3 gap-2 mb-5 gp-num">
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mb-5 gp-num">
             {player.lapTimes.map((t, idx) => {
               const isBest = player.bestLapTime === t;
               return (
@@ -73,6 +73,9 @@ export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenP
                 <th className="py-2 px-3 text-left">Pos</th>
                 <th className="py-2 px-3 text-left">Driver</th>
                 <th className="py-2 px-3 text-left hidden sm:table-cell">Team</th>
+                <th className="py-2 px-2 text-right">Ovt.</th>
+                <th className="py-2 px-2 text-right">Pits</th>
+                <th className="py-2 px-2 text-right">Pen.</th>
                 <th className="py-2 px-3 text-right">Gap</th>
                 <th className="py-2 px-3 text-right">Best Lap</th>
               </tr>
@@ -90,6 +93,11 @@ export function FinishScreen({ results, onRaceAgain, onMainMenu }: FinishScreenP
                     </div>
                   </td>
                   <td className="py-2 px-3 text-slate-400 hidden sm:table-cell">{entry.team}</td>
+                  <td className="py-2 px-2 text-right text-slate-300">{entry.overtakes}</td>
+                  <td className="py-2 px-2 text-right text-slate-300">{entry.pitStops}</td>
+                  <td className={`py-2 px-2 text-right font-bold ${entry.penaltySeconds > 0 ? 'text-[#FF4D4D]' : 'text-slate-500'}`}>
+                    {entry.penaltySeconds > 0 ? `+${entry.penaltySeconds.toFixed(0)}s` : '--'}
+                  </td>
                   <td className="py-2 px-3 text-right text-slate-200">
                     {entry.position === 1 ? formatRaceTime(entry.totalTime) : formatGap(entry.gapSeconds)}
                   </td>
