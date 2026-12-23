@@ -1,4 +1,5 @@
 import { evaluateAchievements, type AchievementDef, type LastRaceMetrics } from './Achievements';
+import { DEFAULT_CAR_ID } from './Cars';
 
 export type UpgradeKey = 'engine' | 'aero' | 'brakes' | 'cooling';
 
@@ -42,6 +43,8 @@ export interface PlayerProfile {
   equippedLivery: string;
   equippedHelmet: string;
   equippedNumberStyle: NumberStyleId;
+  equippedCarId: string;
+  unlockedCars: string[];
   unlockedLiveries: string[];
   unlockedHelmets: string[];
   unlockedNumberStyles: NumberStyleId[];
@@ -71,6 +74,8 @@ export function createDefaultProfile(): PlayerProfile {
     equippedLivery: 'scuderia_red',
     equippedHelmet: 'classic_white',
     equippedNumberStyle: 'classic',
+    equippedCarId: DEFAULT_CAR_ID,
+    unlockedCars: [DEFAULT_CAR_ID],
     unlockedLiveries: ['scuderia_red'],
     unlockedHelmets: ['classic_white'],
     unlockedNumberStyles: ['classic', 'bold_italic'],
@@ -97,11 +102,20 @@ export function loadProfile(): PlayerProfile {
     if (!parsed || parsed.version !== 1 || !parsed.stats || !parsed.upgrades) {
       return createDefaultProfile();
     }
+    const def = createDefaultProfile();
     return {
-      ...createDefaultProfile(),
+      ...def,
       ...parsed,
-      upgrades: { ...createDefaultProfile().upgrades, ...parsed.upgrades },
-      stats: { ...createDefaultProfile().stats, ...parsed.stats },
+      unlockedCars:
+        Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
+          ? parsed.unlockedCars
+          : def.unlockedCars,
+      equippedCarId:
+        typeof parsed.equippedCarId === 'string' && parsed.equippedCarId
+          ? parsed.equippedCarId
+          : def.equippedCarId,
+      upgrades: { ...def.upgrades, ...parsed.upgrades },
+      stats: { ...def.stats, ...parsed.stats },
     };
   } catch {
     return createDefaultProfile();

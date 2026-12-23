@@ -26,6 +26,7 @@ import {
   type GameModeId,
   type RaceEventsConfig,
 } from './modes/types';
+import { getCarById, getCarStatMultipliers } from './progression/Cars';
 import {
   getUpgradeMultipliers,
   loadProfile,
@@ -577,7 +578,17 @@ export class GameEngine {
     const drivers = CONFIG.drivers;
     const playerSlotIdx = this.getPlayerGridSlotIndex();
     const ordered = drivers.filter((d) => !d.isPlayer);
-    const playerCfg = drivers.find((d) => d.isPlayer)!;
+    const basePlayerCfg = drivers.find((d) => d.isPlayer)!;
+    const chosenCar = getCarById(this.profile.equippedCarId);
+    const playerCfg = {
+      ...basePlayerCfg,
+      team: chosenCar.team,
+      number: chosenCar.number,
+      primaryColor: chosenCar.primaryColor,
+      secondaryColor: chosenCar.secondaryColor,
+      accentColor: chosenCar.accentColor,
+      helmetColor: chosenCar.helmetColor,
+    };
     ordered.splice(Math.min(ordered.length, Math.max(0, playerSlotIdx)), 0, playerCfg);
 
     ordered.forEach((driver, slotIdx) => {
@@ -1114,7 +1125,43 @@ export class GameEngine {
   }
 
   setProfile(profile: PlayerProfile): void {
+    const prevCarId = this.profile.equippedCarId;
     this.profile = profile;
+    if (prevCarId !== profile.equippedCarId) {
+      this.applySelectedCarVisual();
+    }
+  }
+
+  /** Rebuilds the player's live 3D car mesh immediately with the equipped car's colors & helmet. */
+  applySelectedCarVisual(): void {
+    if (!this.playerCar || !this.carFactory) return;
+    const chosen = getCarById(this.profile.equippedCarId);
+    const updatedCfg = {
+      ...this.playerCar.config,
+      team: chosen.team,
+      number: chosen.number,
+      primaryColor: chosen.primaryColor,
+      secondaryColor: chosen.secondaryColor,
+      accentColor: chosen.accentColor,
+      helmetColor: chosen.helmetColor,
+    };
+    const oldRoot = this.playerCar.visual.root;
+    const px = oldRoot.position.x;
+    const py = oldRoot.position.y;
+    const pz = oldRoot.position.z;
+    const ry = oldRoot.rotation.y;
+    this.scene.remove(oldRoot);
+
+    const nextVisual = this.carFactory.buildCar(updatedCfg);
+    nextVisual.root.position.set(px, py, pz);
+    nextVisual.root.rotation.y = ry;
+    this.scene.add(nextVisual.root);
+
+    // Update player vehicle config & visual ref in place
+    (this.playerCar as unknown as { config: typeof updatedCfg; visual: typeof nextVisual }).config = updatedCfg;
+    (this.playerCar as unknown as { visual: typeof nextVisual }).visual = nextVisual;
+    this.playerCar.syncVisuals(1, this.elapsedSeconds, CONFIG.timeOfDay[this.timeOfDay].lightsOn);
+    this.renderFrame();
   }
 
   getHumanDriverIds(): Set<string> {
@@ -1647,7 +1694,7 @@ export class GameEngine {
 
           if (this.phase === 'racing') {
             if (car.config.isPlayer) {
-              if (!this.f1Pit.isActive() && car.pitRequested && car.pitCooldown <= 0 && car.physics.trackT >= CONFIG.track.pitStartT && car.physics.trackT <= 0.96) {
+              if (!this.f1Pit.isActive() && car.pitRequested && car.pitCooldown <= 0 && (car.physics.trackT >= CONFIG.track.pitStartT && car.physics.trackT <= 0.985)) {
                 this.pitReleaseArmed = false;
                 this.f1Pit.beginEntry(car, car.physics.speed, this.race.emitToast, () => {
                   this.race.penalties.addTimePenalty(car.config.id, 5.0);
@@ -1743,6 +1790,7 @@ export class GameEngine {
                 : playerInput;
               const isPartyActive = this.remoteInputsByPlayer.size > 0;
               const upgrades = getUpgradeMultipliers(this.profile, isPartyActive, false);
+              const carStats = getCarStatMultipliers(this.profile.equippedCarId, isPartyActive);
               const arcadeMult = car.config.isPlayer
                 ? this.modeEngine.stepArcade(
                     fixedDt,
@@ -1760,7 +1808,7 @@ export class GameEngine {
                 activeInput,
                 fixedDt,
                 info,
-                tyrePace * fuelPace * upgrades.paceMult * arcadeMult * safetyCap * (car.config.isPlayer ? this.f1Pit.getLaunchBoostMultiplier() : 1.0),
+                tyrePace * fuelPace * upgrades.paceMult * carStats.paceMult * arcadeMult * safetyCap * (car.config.isPlayer ? this.f1Pit.getLaunchBoostMultiplier() : 1.0),
                 carLocked,
                 this.aeroAssistScratch
               );

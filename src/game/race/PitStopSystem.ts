@@ -88,8 +88,8 @@ export class RealF1PitController {
   stopRating: PitStopRating = null;
   lastStationaryTime: number | null = null;
 
-  private entryStartT = CONFIG.track.pitStartT;
-  private exitEndT = CONFIG.track.pitEndT;
+  private entryStartT: number = CONFIG.track.pitStartT;
+  private exitEndT: number = CONFIG.track.pitEndT;
   private boxT = 0.99;
   private releaseHoldPenalty = 0;
   private autoReleaseTimer = 0;
@@ -142,7 +142,9 @@ export class RealF1PitController {
     this.elapsed = 0;
     this.stationaryTime = 0;
     this.laneProgress = 0;
-    this.entryStartT = CONFIG.track.pitStartT;
+    // Start smoothly from the car's current spline t if already inside the pit entry zone.
+    const tNow = car.physics.trackT;
+    this.entryStartT = tNow >= CONFIG.track.pitStartT && tNow < 0.985 ? tNow : CONFIG.track.pitStartT;
     this.exitEndT = CONFIG.track.pitEndT;
     this.boxT = 0.99;
     this.jackState = 'down';

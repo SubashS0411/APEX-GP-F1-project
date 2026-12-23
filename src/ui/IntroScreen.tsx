@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Keyboard, Play, Smartphone, Trophy, User, X } from 'lucide-react';
+import { Car, ChevronLeft, ChevronRight, Keyboard, Play, Smartphone, Trophy, User, X } from 'lucide-react';
 import { AI_CONFIG } from '../game/ai/aiConfig';
 import type { TyreCompound } from '../game/config';
 import type { WeatherMode } from '../game/effects/WeatherSystem';
@@ -21,6 +21,8 @@ interface IntroScreenProps {
   dailyTitle?: string | null;
   playerLevel?: number;
   playerCredits?: number;
+  equippedCarColor?: string;
+  equippedCarName?: string;
   onChangeTimeOfDay: (tod: TimeOfDay) => void;
   onChangeQuality: (q: GraphicsQuality) => void;
   onChangeDifficulty: (d: DifficultyLevel) => void;
@@ -31,6 +33,7 @@ interface IntroScreenProps {
   onChangeCircuit?: (id: CircuitId) => void;
   onChangeGameMode?: (mode: GameModeId) => void;
   onChangeArcadeRules?: (rules: ArcadeRulesConfig) => void;
+  onOpenCarSelect?: () => void;
   onOpenChampionship?: () => void;
   onOpenProfile?: () => void;
   onStart: () => void;
@@ -124,6 +127,8 @@ export function IntroScreen({
   dailyTitle,
   playerLevel = 1,
   playerCredits = 0,
+  equippedCarColor = '#E11D48',
+  equippedCarName,
   onChangeTimeOfDay,
   onChangeQuality,
   onChangeDifficulty,
@@ -134,6 +139,7 @@ export function IntroScreen({
   onChangeCircuit,
   onChangeGameMode,
   onChangeArcadeRules,
+  onOpenCarSelect,
   onOpenChampionship,
   onOpenProfile,
   onStart,
@@ -307,6 +313,23 @@ export function IntroScreen({
                   >
                     <Smartphone className="w-4 h-4 text-[#00E5FF]" />
                     <span>Party Mode</span>
+                  </button>
+                )}
+
+                {onOpenCarSelect && (
+                  <button
+                    type="button"
+                    data-car-select="true"
+                    onClick={onOpenCarSelect}
+                    className="gp-btn-secondary inline-flex items-center gap-2 px-4 py-3.5 text-sm font-semibold tracking-[0.12em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
+                    style={{ borderColor: `${equippedCarColor}99` }}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: equippedCarColor, boxShadow: `0 0 8px ${equippedCarColor}` }}
+                    />
+                    <Car className="w-4 h-4" style={{ color: equippedCarColor }} />
+                    <span>Car Selection{equippedCarName ? ` · ${equippedCarName}` : ''}</span>
                   </button>
                 )}
 

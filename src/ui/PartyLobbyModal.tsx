@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Copy, Check, MonitorPlay, Play, Smartphone, Wifi, WifiOff, X } from 'lucide-react';
+import { Car, Copy, Check, MonitorPlay, Play, Smartphone, Wifi, WifiOff, X } from 'lucide-react';
 import type { ConnectionState, LanInfo, PartyControllerMember, PartyMode } from '../game/party/protocol';
 
 interface PartyLobbyModalProps {
@@ -10,6 +10,8 @@ interface PartyLobbyModalProps {
   members: PartyControllerMember[];
   partyMode: PartyMode;
   relayUnavailable: boolean;
+  equippedCarColor?: string;
+  onOpenCarSelect?: () => void;
   onChangeMode: (mode: PartyMode) => void;
   onKick: (playerId: string) => void;
   onClose: () => void;
@@ -30,6 +32,8 @@ export function PartyLobbyModal({
   members,
   partyMode,
   relayUnavailable,
+  equippedCarColor = '#E11D48',
+  onOpenCarSelect,
   onChangeMode,
   onKick,
   onClose,
@@ -324,13 +328,26 @@ export function PartyLobbyModal({
         )}
 
         <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
-          <button
-            type="button"
-            onClick={onClose}
-            className="gp-btn-secondary px-5 py-2.5 text-xs font-bold tracking-[0.14em] uppercase cursor-pointer"
-          >
-            Back
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="gp-btn-secondary px-5 py-2.5 text-xs font-bold tracking-[0.14em] uppercase cursor-pointer"
+            >
+              Back
+            </button>
+            {onOpenCarSelect && (
+              <button
+                type="button"
+                onClick={onOpenCarSelect}
+                className="gp-btn-secondary px-4 py-2.5 text-xs font-bold tracking-[0.14em] uppercase inline-flex items-center gap-2 cursor-pointer"
+                style={{ borderColor: `${equippedCarColor}99` }}
+              >
+                <Car className="w-4 h-4" style={{ color: equippedCarColor }} />
+                <span>Car Selection</span>
+              </button>
+            )}
+          </div>
 
           <button
             type="button"

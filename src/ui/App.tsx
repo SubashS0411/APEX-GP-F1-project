@@ -26,6 +26,7 @@ import {
 } from '../game/modes/types';
 import type { ConnectionState, PartyControllerMember, PartyMode } from '../game/party/protocol';
 import { HostTransport } from '../game/party/Transport';
+import { getCarById } from '../game/progression/Cars';
 import {
   awardRaceRewards,
   loadProfile,
@@ -34,6 +35,7 @@ import {
 } from '../game/progression/Profile';
 import type { CircuitId } from '../game/track/circuits';
 import type { DifficultyLevel, GraphicsQuality, GridPreference, HudSnapshot, TimeOfDay } from '../game/types';
+import { CarSelectionModal } from './CarSelectionModal';
 import { ChampionshipModal } from './Championship';
 import { ControllerScreen } from './ControllerScreen';
 import { FinishScreen } from './FinishScreen';
@@ -168,9 +170,11 @@ function HostGameApp() {
   );
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showChampModal, setShowChampModal] = useState(false);
+  const [showCarSelectModal, setShowCarSelectModal] = useState(false);
   const [lastRewards, setLastRewards] = useState<RaceRewardSummary | null>(null);
   const finishProcessedRef = useRef(false);
   const dailySpec = getDailyChallenge();
+  const equippedCar = getCarById(profile.equippedCarId);
 
   // Party Mode state
   const [showPartyLobby, setShowPartyLobby] = useState(false);
@@ -614,6 +618,8 @@ function HostGameApp() {
           dailyTitle={dailySpec.title}
           playerLevel={profile.level}
           playerCredits={profile.credits}
+          equippedCarColor={equippedCar.primaryColor}
+          equippedCarName={equippedCar.name}
           onChangeTimeOfDay={handleChangeTimeOfDay}
           onChangeQuality={handleChangeQuality}
           onChangeDifficulty={handleChangeDifficulty}
@@ -624,10 +630,19 @@ function HostGameApp() {
           onChangeCircuit={handleChangeCircuit}
           onChangeGameMode={handleChangeGameMode}
           onChangeArcadeRules={handleChangeArcadeRules}
+          onOpenCarSelect={() => setShowCarSelectModal(true)}
           onOpenChampionship={() => setShowChampModal(true)}
           onOpenProfile={() => setShowProfileModal(true)}
           onStart={handleStart}
           onOpenParty={handleOpenParty}
+        />
+      )}
+
+      {showCarSelectModal && (
+        <CarSelectionModal
+          profile={profile}
+          onUpdateProfile={handleUpdateProfile}
+          onClose={() => setShowCarSelectModal(false)}
         />
       )}
 
@@ -656,6 +671,8 @@ function HostGameApp() {
           members={partyMembers}
           partyMode={partyMode}
           relayUnavailable={relayUnavailable}
+          equippedCarColor={equippedCar.primaryColor}
+          onOpenCarSelect={() => setShowCarSelectModal(true)}
           onChangeMode={handleChangePartyMode}
           onKick={handleKick}
           onClose={() => setShowPartyLobby(false)}
