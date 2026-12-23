@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Keyboard, Play, Smartphone, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Keyboard, Play, Smartphone, Trophy, User, X } from 'lucide-react';
 import { AI_CONFIG } from '../game/ai/aiConfig';
 import type { TyreCompound } from '../game/config';
 import type { WeatherMode } from '../game/effects/WeatherSystem';
+import type { ArcadeRulesConfig, GameModeId } from '../game/modes/types';
+import { CIRCUIT_LIST, type CircuitId } from '../game/track/circuits';
 import type { DifficultyLevel, GraphicsQuality, GridPreference, TimeOfDay } from '../game/types';
 
 interface IntroScreenProps {
@@ -13,6 +15,12 @@ interface IntroScreenProps {
   gridPreference: GridPreference;
   weatherMode: WeatherMode;
   startingCompound: TyreCompound;
+  circuitId?: CircuitId;
+  gameMode?: GameModeId;
+  arcadeRules?: ArcadeRulesConfig;
+  dailyTitle?: string | null;
+  playerLevel?: number;
+  playerCredits?: number;
   onChangeTimeOfDay: (tod: TimeOfDay) => void;
   onChangeQuality: (q: GraphicsQuality) => void;
   onChangeDifficulty: (d: DifficultyLevel) => void;
@@ -20,6 +28,11 @@ interface IntroScreenProps {
   onChangeGrid: (grid: GridPreference) => void;
   onChangeWeather: (w: WeatherMode) => void;
   onChangeCompound: (c: TyreCompound) => void;
+  onChangeCircuit?: (id: CircuitId) => void;
+  onChangeGameMode?: (mode: GameModeId) => void;
+  onChangeArcadeRules?: (rules: ArcadeRulesConfig) => void;
+  onOpenChampionship?: () => void;
+  onOpenProfile?: () => void;
   onStart: () => void;
   onOpenParty?: () => void;
 }
@@ -105,6 +118,12 @@ export function IntroScreen({
   gridPreference,
   weatherMode,
   startingCompound,
+  circuitId = 'apex_gp',
+  gameMode = 'quick_race',
+  arcadeRules,
+  dailyTitle,
+  playerLevel = 1,
+  playerCredits = 0,
   onChangeTimeOfDay,
   onChangeQuality,
   onChangeDifficulty,
@@ -112,6 +131,11 @@ export function IntroScreen({
   onChangeGrid,
   onChangeWeather,
   onChangeCompound,
+  onChangeCircuit,
+  onChangeGameMode,
+  onChangeArcadeRules,
+  onOpenChampionship,
+  onOpenProfile,
   onStart,
   onOpenParty,
 }: IntroScreenProps) {
@@ -190,9 +214,78 @@ export function IntroScreen({
 
           {!isWizardOpen ? (
             <>
-              <p className="text-sm md:text-base text-slate-200 tracking-wide mb-7 max-w-md">
-                Eight open-wheel contenders. Strategic AI racing, slipstream battles, and procedural circuit physics.
+              <p className="text-sm md:text-base text-slate-200 tracking-wide mb-4 max-w-lg">
+                Six themed circuits, living ambient worlds, six game modes, broadcast overlays, and full driver progression.
               </p>
+
+              {/* Mode Selector */}
+              {onChangeGameMode && (
+                <div className="flex flex-wrap gap-1.5 mb-3">
+                  {([
+                    ['quick_race', 'Quick Race'],
+                    ['championship', 'Championship'],
+                    ['time_trial', 'Time Trial'],
+                    ['elimination', 'Elimination'],
+                    ['drift_challenge', 'Drift'],
+                    ['daily_challenge', 'Daily'],
+                  ] as [GameModeId, string][]).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onChangeGameMode(id)}
+                      className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border cursor-pointer ${
+                        gameMode === id
+                          ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                          : 'bg-[#0E1116]/80 text-slate-300 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Circuit Selector */}
+              {onChangeCircuit && (
+                <div className="flex flex-wrap gap-1.5 mb-3">
+                  {CIRCUIT_LIST.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onChangeCircuit(c.id)}
+                      className={`px-2.5 py-1 text-[10px] font-mono uppercase border cursor-pointer ${
+                        circuitId === c.id
+                          ? 'bg-white text-[#0E1116] border-white font-black'
+                          : 'bg-[#0E1116]/70 text-slate-300 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Arcade Toggle & Daily Hint */}
+              <div className="flex flex-wrap items-center gap-3 mb-5 text-[11px] font-mono">
+                {arcadeRules && onChangeArcadeRules && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeArcadeRules({ ...arcadeRules, enabled: !arcadeRules.enabled })}
+                    className={`px-2.5 py-1 border text-[10px] font-bold uppercase cursor-pointer ${
+                      arcadeRules.enabled
+                        ? 'bg-[#FFD000] text-[#0E1116] border-[#FFD000]'
+                        : 'bg-[#0E1116]/70 text-slate-300 border-white/20'
+                    }`}
+                  >
+                    Rules: {arcadeRules.enabled ? 'Arcade (Turbo+Bonus)' : 'Simulation'}
+                  </button>
+                )}
+                {gameMode === 'daily_challenge' && dailyTitle && (
+                  <span className="px-2.5 py-1 bg-[#A855F7]/20 border border-[#A855F7]/60 text-[#E9D5FF] text-[10px]">
+                    Daily: {dailyTitle}
+                  </span>
+                )}
+              </div>
 
               <div className="flex flex-wrap items-center gap-3">
                 <button
@@ -214,6 +307,28 @@ export function IntroScreen({
                   >
                     <Smartphone className="w-4 h-4 text-[#00E5FF]" />
                     <span>Party Mode</span>
+                  </button>
+                )}
+
+                {onOpenChampionship && (
+                  <button
+                    type="button"
+                    onClick={onOpenChampionship}
+                    className="gp-btn-secondary inline-flex items-center gap-2 px-4 py-3.5 text-sm font-semibold tracking-[0.12em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trophy className="w-4 h-4 text-[#FFD000]" />
+                    <span>Season</span>
+                  </button>
+                )}
+
+                {onOpenProfile && (
+                  <button
+                    type="button"
+                    onClick={onOpenProfile}
+                    className="gp-btn-secondary inline-flex items-center gap-2 px-4 py-3.5 text-sm font-semibold tracking-[0.12em] uppercase whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <User className="w-4 h-4 text-[#4ADE80]" />
+                    <span>Lv{playerLevel} · {playerCredits} CR</span>
                   </button>
                 )}
 

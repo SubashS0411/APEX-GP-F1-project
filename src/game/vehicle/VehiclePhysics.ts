@@ -185,14 +185,17 @@ export function stepVehiclePhysics(
         : 0;
   state.isHandbraking = input.handbrake;
 
-  // Steering smoothing with speed sensitivity (honors optional continuous AI analog steering)
+  // Steering smoothing with speed sensitivity & instant counter-steer snap
   const rawSteer =
     input.steerValue !== undefined
       ? Math.max(-1, Math.min(1, input.steerValue))
       : (input.left ? 1 : 0) - (input.right ? 1 : 0);
   const maxSteer = getMaxSteerAngle(state.speed);
   const targetSteer = rawSteer * maxSteer;
-  const steerRate = Math.abs(rawSteer) > 0.01 ? cfg.steerInputRate : cfg.steerReturnRate;
+  const isCounterSteer =
+    Math.abs(rawSteer) > 0.05 && Math.abs(state.steerAngle) > 0.02 && Math.sign(rawSteer) !== Math.sign(state.steerAngle);
+  const baseSteerRate = Math.abs(rawSteer) > 0.01 ? cfg.steerInputRate : cfg.steerReturnRate;
+  const steerRate = isCounterSteer ? baseSteerRate * 1.85 : baseSteerRate;
   state.steerAngle += (targetSteer - state.steerAngle) * Math.min(1, steerRate * dt);
 
   // Boost / ERS management
@@ -278,12 +281,12 @@ export function stepVehiclePhysics(
     const dirSign = fwdVel >= 0 ? 1 : -1;
     // Slight low-speed responsiveness boost so tight hairpins feel crisp
     const bicycleRate = (Math.tan(state.steerAngle) * Math.abs(fwdVel)) / cfg.wheelbase;
-    const maxYawFromGrip = gripBudget / Math.max(8, Math.abs(fwdVel));
+    const maxYawFromGrip = (gripBudget / Math.max(8, Math.abs(fwdVel))) * 1.12;
     const handbrakeBoost = input.handbrake && Math.abs(fwdVel) > 8 ? 1.48 : 1.0;
     desiredYawRate = Math.max(-maxYawFromGrip * handbrakeBoost, Math.min(maxYawFromGrip * handbrakeBoost, bicycleRate)) * dirSign;
   }
 
-  const yawLerp = input.handbrake ? 7.2 : 10.5;
+  const yawLerp = input.handbrake ? 8.2 : 13.0;
   state.angularVelocity += (desiredYawRate - state.angularVelocity) * Math.min(1, yawLerp * dt);
   state.heading += state.angularVelocity * dt;
 

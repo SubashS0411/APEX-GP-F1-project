@@ -1,11 +1,13 @@
 import { AlertTriangle, Camera, Pause, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { PIT_STOP_DURATION } from '../game/race/PitStopSystem';
 import type { GraphicsQuality, HudSnapshot } from '../game/types';
+import { BroadcastOverlays } from './BroadcastOverlays';
 import { FastestLapBanner } from './FastestLapBanner';
 import { HaloTelemetryPod } from './HaloTelemetryPod';
 import { LapDeltaCard } from './LapDeltaCard';
 import { Minimap } from './Minimap';
 import { PenaltyToast } from './PenaltyToast';
+import { PitStopOverlay } from './PitStopOverlay';
 import { StrategyStrip } from './StrategyStrip';
 import { TelemetryPanel } from './TelemetryPanel';
 import { TimingTower } from './TimingTower';
@@ -73,6 +75,10 @@ export function HUD({
               </span>
             </div>
             <div className="flex justify-between">
+              <span className="text-slate-400">FRAME</span>
+              <span>{(hud.perf.frameMs ?? 16.7).toFixed(1)} ms</span>
+            </div>
+            <div className="flex justify-between">
               <span className="text-slate-400">CALLS</span>
               <span>{hud.perf.drawCalls}</span>
             </div>
@@ -84,9 +90,63 @@ export function HUD({
               <span className="text-slate-400">QUAL</span>
               <span className="uppercase text-[#00E5FF]">{hud.graphicsQuality}</span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">ACTORS</span>
+              <span className="text-[#4ADE80] font-bold">{hud.perf.ambientActors ?? 0}</span>
+            </div>
+            {hud.perf.gpuName && (
+              <div className="pt-1 mt-1 border-t border-white/10 text-[9px] text-slate-300 truncate" title={hud.perf.gpuName}>
+                <span className={hud.perf.gpuTier === 'dedicated' ? 'text-[#4ADE80] font-bold' : hud.perf.gpuTier === 'software' ? 'text-[#FF4D4D] font-bold' : 'text-[#F59E0B] font-bold'}>
+                  {hud.perf.gpuTier === 'dedicated' ? 'dGPU' : hud.perf.gpuTier === 'software' ? 'SW' : 'GPU'}
+                </span>{' '}
+                {hud.perf.gpuName}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Mode-specific compact badges (Drift / Elimination / Arcade Slipstream / Time Trial) */}
+        {hud.gameMode === 'drift_challenge' && (
+          <div className="gp-panel px-2.5 py-1.5 text-[10px] font-mono text-white space-y-0.5 border-l-2 border-l-[#FFD000]">
+            <div className="flex justify-between">
+              <span className="text-slate-400">DRIFT</span>
+              <span className="text-[#FFD000] font-black">{hud.driftScore.toLocaleString()}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">COMBO</span>
+              <span className="text-[#00E5FF] font-bold">x{hud.driftCombo} ({hud.driftAngleDeg}°)</span>
+            </div>
+          </div>
+        )}
+        {hud.gameMode === 'elimination' && hud.eliminatedIds.length > 0 && (
+          <div className="gp-panel px-2.5 py-1 text-[10px] font-mono text-[#FF6B6B] border-l-2 border-l-[#FF2A2A]">
+            ELIMINATED: {hud.eliminatedIds.length}
+          </div>
+        )}
+        {hud.arcadeRules.enabled && (
+          <div className="gp-panel px-2.5 py-1 text-[10px] font-mono text-slate-200">
+            <div className="flex justify-between mb-0.5">
+              <span className="text-[#00E5FF] font-bold">SLIPSTREAM</span>
+              <span>{Math.round(hud.slipstreamMeter * 100)}%</span>
+            </div>
+            <div className="w-full h-1 bg-white/15 overflow-hidden">
+              <div
+                className="h-full bg-[#00E5FF] origin-left"
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, hud.slipstreamMeter))})` }}
+              />
+            </div>
           </div>
         )}
       </div>
+
+      <BroadcastOverlays
+        banner={hud.broadcastBanner}
+        radio={hud.broadcastRadio}
+        replayFrames={hud.overtakeReplayFrames}
+        gapAheadSec={hud.gapAheadSec}
+        gapBehindSec={hud.gapBehindSec}
+        inBattle={hud.inBattle}
+      />
 
       {/* Top-Right: Utility Icon Controls */}
       <div className="fixed top-3 right-3 flex items-center gap-1.5 pointer-events-auto">
@@ -196,23 +256,27 @@ export function HUD({
           </div>
         )}
 
-        {!hud.wrongWay && hud.pitTimer > 0 && (
-          <div className="gp-panel px-5 py-2.5 min-w-[230px] border-t-2 border-t-[#F59E0B] text-center">
-            <div className="text-xs font-black italic tracking-[0.2em] uppercase text-[#FBBF24]">
-              Pit Service · {hud.pitTimer.toFixed(1)}s
+        {!hud.wrongWay && hud.pitSequence ? (
+          <PitStopOverlay pit={hud.pitSequence} />
+        ) : (
+          !hud.wrongWay && hud.pitTimer > 0 && (
+            <div className="gp-panel px-5 py-2.5 min-w-[230px] border-t-2 border-t-[#F59E0B] text-center">
+              <div className="text-xs font-black italic tracking-[0.2em] uppercase text-[#FBBF24]">
+                Pit Service · {hud.pitTimer.toFixed(1)}s
+              </div>
+              <div className="text-[10px] font-bold text-slate-200 mt-0.5 mb-1.5">
+                Fitting {hud.targetCompound} · Refueling 100%
+              </div>
+              <div className="h-2 w-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full origin-left bg-[#F59E0B]"
+                  style={{
+                    transform: `scaleX(${Math.max(0, Math.min(1, 1 - hud.pitTimer / PIT_STOP_DURATION))})`,
+                  }}
+                />
+              </div>
             </div>
-            <div className="text-[10px] font-bold text-slate-200 mt-0.5 mb-1.5">
-              Fitting {hud.targetCompound} · Refueling 100%
-            </div>
-            <div className="h-2 w-full bg-white/15 overflow-hidden">
-              <div
-                className="h-full origin-left bg-[#F59E0B]"
-                style={{
-                  transform: `scaleX(${Math.max(0, Math.min(1, 1 - hud.pitTimer / PIT_STOP_DURATION))})`,
-                }}
-              />
-            </div>
-          </div>
+          )
         )}
 
         <PenaltyToast toasts={hud.toasts} />

@@ -47,6 +47,11 @@ export class PenaltySystem {
     return this.records.get(id)?.penaltySeconds ?? 0;
   }
 
+  addTimePenalty(id: string, seconds: number): void {
+    const rec = this.getOrCreate(id);
+    rec.penaltySeconds += Math.max(0, seconds);
+  }
+
   /**
    * Checks whether all 4 wheels left the white lines at speed.
    */

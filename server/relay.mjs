@@ -218,6 +218,7 @@ export function attachRelayServer(httpsServer, options = {}) {
           hostToken,
           hostWs: ws,
           hostGraceTimer: null,
+          mode: 'phone_screens',
           /** @type {Map<string, { playerId: string, name: string, slot: number | null, ws: WebSocket | null, lastSeq: number, latencyMs: number | null, accepted: boolean }>} */
           controllers: new Map(),
         };
@@ -368,8 +369,10 @@ export function attachRelayServer(httpsServer, options = {}) {
           }
           entry.slot = slot;
           entry.accepted = true;
-          logRelay('join_accepted', { room: room.code, playerId, slot, connId: targetConnId });
-          safeSend(entry.ws, { type: 'accepted', room: room.code, playerId, slot, name: entry.name });
+          const mode = msg.mode === 'controller' || msg.mode === 'phone_screens' ? msg.mode : room.mode;
+          room.mode = mode;
+          logRelay('join_accepted', { room: room.code, playerId, slot, connId: targetConnId, reason: `mode=${mode}` });
+          safeSend(entry.ws, { type: 'accepted', room: room.code, playerId, slot, name: entry.name, mode });
         } else {
           const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 64) : 'rejected_by_host';
           logRelay('reject', { room: room.code, playerId, slot: entry.slot, connId: targetConnId, reason });
@@ -473,6 +476,160 @@ export function attachRelayServer(httpsServer, options = {}) {
           type: 'status',
           payload,
         });
+        return;
+      }
+
+      case 'mode_change': {
+        if (meta.role !== 'host' || !meta.roomCode) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || room.hostWs !== ws) return;
+        const mode = msg.mode === 'controller' ? 'controller' : 'phone_screens';
+        room.mode = mode;
+        logRelay('mode_change', { room: room.code, connId: meta.connId, reason: mode });
+        for (const c of room.controllers.values()) {
+          if (c.ws && c.ws.readyState === WebSocket.OPEN && c.accepted) {
+            safeSend(c.ws, { type: 'mode_change', mode });
+          }
+        }
+        return;
+      }
+
+      case 'clientReady': {
+        if (meta.role !== 'controller' || !meta.roomCode || !meta.playerId) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || !room.hostWs || room.hostWs.readyState !== WebSocket.OPEN) return;
+        const entry = room.controllers.get(meta.playerId);
+        if (!entry || entry.ws !== ws || !entry.accepted) return;
+        const safe = Boolean(msg.safe);
+        logRelay('clientReady', { room: room.code, playerId: entry.playerId, slot: entry.slot, connId: meta.connId, reason: safe ? 'safe=1' : 'safe=0' });
+        safeSend(room.hostWs, {
+          type: 'clientReady',
+          room: room.code,
+          playerId: entry.playerId,
+          slot: entry.slot,
+          safe,
+        });
+        return;
+      }
+
+      case 'init': {
+        if (meta.role !== 'host' || !meta.roomCode) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || room.hostWs !== ws) return;
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
+        const entry = room.controllers.get(playerId);
+        if (!entry || !entry.ws || !msg.payload || typeof msg.payload !== 'object') return;
+        const p = msg.payload;
+        const mode = p.mode === 'controller' ? 'controller' : 'phone_screens';
+        const payload = {
+          room: room.code,
+          mode,
+          slot: Number.isInteger(p.slot) ? Math.max(0, Math.min(MAX_PLAYERS_PER_ROOM - 1, p.slot)) : (entry.slot ?? 0),
+          playerId: entry.playerId,
+          carId: typeof p.carId === 'string' ? p.carId.slice(0, 24) : 'player',
+          carIdx: Number.isInteger(p.carIdx) ? Math.max(0, Math.min(15, p.carIdx)) : 0,
+          timeOfDay: typeof p.timeOfDay === 'string' ? p.timeOfDay.slice(0, 16) : 'midday',
+          weatherMode: typeof p.weatherMode === 'string' ? p.weatherMode.slice(0, 16) : 'dynamic',
+          totalLaps: Math.round(clamp(Number(p.totalLaps), 1, 99)),
+          phase: typeof p.phase === 'string' ? p.phase.slice(0, 16) : 'title',
+          circuitId: typeof p.circuitId === 'string' ? p.circuitId.slice(0, 24) : 'apex_gp',
+          ambientSeed: Number.isFinite(Number(p.ambientSeed)) ? Math.floor(Number(p.ambientSeed)) : 2026,
+        };
+        const targetConnId = getMeta(entry.ws).connId;
+        logRelay('init_sent', { room: room.code, playerId: entry.playerId, slot: entry.slot, connId: targetConnId, reason: `carId=${payload.carId}` });
+        safeSend(entry.ws, { type: 'init', payload });
+        return;
+      }
+
+      case 'initAck': {
+        if (meta.role !== 'controller' || !meta.roomCode || !meta.playerId) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || !room.hostWs || room.hostWs.readyState !== WebSocket.OPEN) return;
+        const entry = room.controllers.get(meta.playerId);
+        if (!entry || entry.ws !== ws || !entry.accepted) return;
+        logRelay('init_ack', { room: room.code, playerId: entry.playerId, slot: entry.slot, connId: meta.connId });
+        safeSend(room.hostWs, { type: 'initAck', playerId: entry.playerId, slot: entry.slot });
+        return;
+      }
+
+      case 'snapshot': {
+        if (meta.role !== 'host' || !meta.roomCode) return;
+        const room = rooms.get(meta.roomCode);
+        if (!room || room.hostWs !== ws || !msg.payload || typeof msg.payload !== 'object') return;
+        const p = msg.payload;
+        const cars = [];
+        if (Array.isArray(p.cars)) {
+          for (let i = 0; i < Math.min(8, p.cars.length); i++) {
+            const c = p.cars[i];
+            if (!Array.isArray(c) || c.length < 15) continue;
+            cars.push([
+              Math.round(clamp(Number(c[0]), 0, 15)),
+              Math.round(clamp(Number(c[1]), -1000, 1000) * 10) / 10,
+              Math.round(clamp(Number(c[2]), -100, 200) * 10) / 10,
+              Math.round(clamp(Number(c[3]), -1000, 1000) * 10) / 10,
+              Math.round(clamp(Number(c[4]), -10, 10) * 100) / 100,
+              Math.round(clamp(Number(c[5]), 0, 150) * 10) / 10,
+              Math.round(clamp(Number(c[6]), 1, 8)),
+              Math.round(clamp(Number(c[7]), -1, 1) * 100) / 100,
+              c[8] ? 1 : 0,
+              c[9] ? 1 : 0,
+              c[10] ? 1 : 0,
+              Math.round(clamp(Number(c[11]), 1, 20)),
+              Math.round(clamp(Number(c[12]), 1, 99)),
+              Math.round(clamp(Number(c[13]), 0, 100)),
+              Math.round(clamp(Number(c[14]), 0, 100)),
+            ]);
+          }
+        }
+        const packet = {
+          type: 'snapshot',
+          payload: {
+            seq: Math.max(0, Math.floor(Number.isFinite(Number(p.seq)) ? Number(p.seq) : 0)),
+            t: Math.round(clamp(Number(p.t), 0, 99999) * 100) / 100,
+            phase: typeof p.phase === 'string' ? p.phase.slice(0, 16) : 'racing',
+            tod: typeof p.tod === 'string' ? p.tod.slice(0, 12) : 'midday',
+            lights: Math.round(clamp(Number(p.lights), 0, 5)),
+            go: p.go ? 1 : 0,
+            rain: Math.round(clamp(Number(p.rain), 0, 1) * 100) / 100,
+            wet: Math.round(clamp(Number(p.wet), 0, 1) * 100) / 100,
+            cars,
+          },
+        };
+        const targetId = typeof msg.playerId === 'string' ? msg.playerId.trim() : '';
+        if (targetId) {
+          const entry = room.controllers.get(targetId);
+          if (entry && entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+            safeSend(entry.ws, packet);
+          }
+        } else {
+          // Broadcast 1 host packet to all accepted connected phones (keeps host rate at ~25 msg/s).
+          for (const c of room.controllers.values()) {
+            if (c.accepted && c.ws && c.ws.readyState === WebSocket.OPEN) {
+              safeSend(c.ws, packet);
+            }
+          }
+        }
+        return;
+      }
+
+      case 'clientLog': {
+        const levelRaw = typeof msg.level === 'string' ? msg.level.toLowerCase() : 'info';
+        const level = levelRaw === 'error' || levelRaw === 'warn' ? levelRaw : 'info';
+        const message = typeof msg.message === 'string' ? msg.message.slice(0, 260) : '';
+        const stack = typeof msg.stack === 'string' ? msg.stack.slice(0, 480) : '';
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId.slice(0, 48) : (meta.playerId ?? '-');
+        const room = meta.roomCode ? rooms.get(meta.roomCode) : null;
+        const entry = room && meta.playerId ? room.controllers.get(meta.playerId) : null;
+        const playerName = entry?.name ?? 'Unknown';
+        const slot = entry?.slot ?? '-';
+        const prefix = `[clientLog][${level.toUpperCase()}] name="${playerName}" room=${meta.roomCode ?? '-'} slot=${slot} playerId=${playerId} connId=${meta.connId}`;
+        if (level === 'error') {
+          console.error(`${prefix}: ${message}${stack ? `\n  ${stack.replace(/\n/g, '\n  ')}` : ''}`);
+        } else if (level === 'warn') {
+          console.warn(`${prefix}: ${message}`);
+        } else {
+          console.info(`${prefix}: ${message}`);
+        }
         return;
       }
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { SurfaceType, TrackInfo, TrackSample } from '../types';
+import { DEFAULT_CIRCUIT_ID, getCircuitById, type CircuitDefinition, type CircuitId } from './circuits';
 
 export interface MinimapPathPoint {
   x: number;
@@ -56,6 +57,8 @@ function wrapT(t: number): number {
 }
 
 export class TrackGenerator {
+  readonly circuit: CircuitDefinition;
+  readonly circuitId: CircuitId;
   readonly curve: THREE.CatmullRomCurve3;
   readonly samples: TrackSample[];
   readonly totalLength: number;
@@ -63,8 +66,10 @@ export class TrackGenerator {
   readonly bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   readonly brakingBoards: { sampleIndex: number; label: '150' | '100' | '50'; side: number }[] = [];
 
-  constructor(sampleCount: number = CONFIG.track.lookupSamples) {
-    const pts = CIRCUIT_POINTS.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+  constructor(sampleCount: number = CONFIG.track.lookupSamples, circuitId: CircuitId = DEFAULT_CIRCUIT_ID) {
+    this.circuit = getCircuitById(circuitId);
+    this.circuitId = this.circuit.id;
+    const pts = (this.circuit.controlPoints ?? CIRCUIT_POINTS).map(([x, y, z]) => new THREE.Vector3(x, y, z));
     this.curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.45);
     this.totalLength = this.curve.getLength();
     this.samples = this.buildSamples(sampleCount);

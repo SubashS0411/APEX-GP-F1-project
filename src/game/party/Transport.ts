@@ -4,10 +4,15 @@ import {
   clampNum,
   computeBackoffMs,
   MAX_PARTY_PLAYERS,
+  type ClientLogLevel,
   type ConnectionState,
   type ControllerInputPacket,
   type ControllerStatusPayload,
   type PartyControllerMember,
+  type PartyInitPayload,
+  type PartyMode,
+  type PartySnapshotPayload,
+  type SnapshotCarTuple,
 } from './protocol';
 
 export interface Transport {
@@ -127,9 +132,15 @@ abstract class BaseWsTransport implements Transport {
       this.onMessage(msg);
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (this.ws === socket) this.ws = null;
       if (this.disposed) return;
+      // Do not fight another tab/device that intentionally replaced this session.
+      if (event.code === 1000 && event.reason === 'Replaced by rejoin') {
+        this.onSocketClose();
+        this.setState('lost');
+        return;
+      }
       this.onSocketClose();
       this.scheduleReconnect();
     };
@@ -181,21 +192,33 @@ export interface HostTransportCallbacks {
   onRoomCreated?: (roomCode: string) => void;
   onControllersChange?: (members: PartyControllerMember[]) => void;
   onInput?: (playerId: string, slot: number, input: ControllerInputPacket) => void;
+  onClientReady?: (playerId: string, slot: number, safe: boolean) => void;
+  onInitAck?: (playerId: string, slot: number) => void;
   onError?: (reason: string) => void;
 }
 
 /**
  * Host laptop transport: creates/reclaims a 4-letter room, accepts up to 4 phones,
- * filters stale seq numbers, relays 10 Hz status & events to specific controllers.
+ * filters stale seq numbers, relays 10 Hz status, 25 Hz 3D snapshots & init handshake.
  */
 export class HostTransport extends BaseWsTransport {
   private roomCode: string | null = null;
   private hostToken: string | null = null;
+  private _partyMode: PartyMode = 'phone_screens';
   private readonly members = new Map<string, PartyControllerMember>();
   private readonly lastSeqByPlayer = new Map<string, number>();
 
   constructor(private readonly callbacks: HostTransportCallbacks = {}, wsUrl?: string) {
     super(wsUrl);
+  }
+
+  get partyMode(): PartyMode {
+    return this._partyMode;
+  }
+
+  setPartyMode(mode: PartyMode): void {
+    this._partyMode = mode;
+    this.sendJson({ type: 'mode_change', mode });
   }
 
   getRoomCode(): string | null {
@@ -289,7 +312,7 @@ export class HostTransport extends BaseWsTransport {
               connected: true,
               latencyMs: null,
             });
-            this.sendJson({ type: 'join_response', playerId: p.playerId, accepted: true, slot });
+            this.sendJson({ type: 'join_response', playerId: p.playerId, accepted: true, slot, mode: this._partyMode });
           }
           this.emitMembers();
         }
@@ -306,7 +329,7 @@ export class HostTransport extends BaseWsTransport {
           existing.name = name;
           existing.connected = true;
           this.lastSeqByPlayer.delete(playerId);
-          this.sendJson({ type: 'join_response', playerId, accepted: true, slot: existing.slot });
+          this.sendJson({ type: 'join_response', playerId, accepted: true, slot: existing.slot, mode: this._partyMode });
           this.emitMembers();
           return;
         }
@@ -325,7 +348,7 @@ export class HostTransport extends BaseWsTransport {
           latencyMs: null,
         });
         this.lastSeqByPlayer.delete(playerId);
-        this.sendJson({ type: 'join_response', playerId, accepted: true, slot });
+        this.sendJson({ type: 'join_response', playerId, accepted: true, slot, mode: this._partyMode });
         this.emitMembers();
         return;
       }
@@ -378,6 +401,24 @@ export class HostTransport extends BaseWsTransport {
         return;
       }
 
+      case 'clientReady': {
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId : '';
+        const member = this.members.get(playerId);
+        if (member) {
+          this.callbacks.onClientReady?.(playerId, member.slot, Boolean(msg.safe));
+        }
+        return;
+      }
+
+      case 'initAck': {
+        const playerId = typeof msg.playerId === 'string' ? msg.playerId : '';
+        const member = this.members.get(playerId);
+        if (member) {
+          this.callbacks.onInitAck?.(playerId, member.slot);
+        }
+        return;
+      }
+
       case 'error': {
         const reason = typeof msg.reason === 'string' ? msg.reason : 'unknown_error';
         if (reason === 'invalid_host_reconnect') {
@@ -405,14 +446,29 @@ export class HostTransport extends BaseWsTransport {
     this.sendJson({ type: 'status', playerId, payload });
   }
 
+  sendInit(playerId: string, payload: PartyInitPayload): void {
+    this.sendJson({ type: 'init', playerId, payload });
+  }
+
+  sendSnapshot(payload: PartySnapshotPayload, playerId?: string): void {
+    if (playerId) {
+      this.sendJson({ type: 'snapshot', playerId, payload });
+    } else {
+      this.sendJson({ type: 'snapshot', payload });
+    }
+  }
+
   sendEvent(playerId: string, name: string, text?: string): void {
     this.sendJson({ type: 'event', playerId, name, text });
   }
 }
 
 export interface ControllerTransportCallbacks {
-  onAccepted?: (room: string, slot: number) => void;
+  onAccepted?: (room: string, slot: number, mode: PartyMode) => void;
   onRejected?: (reason: string) => void;
+  onModeChange?: (mode: PartyMode) => void;
+  onInit?: (init: PartyInitPayload) => void;
+  onSnapshot?: (snapshot: PartySnapshotPayload) => void;
   onStatus?: (status: ControllerStatusPayload) => void;
   onEvent?: (name: string, text?: string) => void;
   onHostDisconnected?: (graceSeconds: number) => void;
@@ -457,9 +513,77 @@ export class ControllerTransport extends BaseWsTransport {
       case 'accepted': {
         const slot = typeof msg.slot === 'number' ? msg.slot : 0;
         const room = typeof msg.room === 'string' ? msg.room : this.roomCode;
+        const mode: PartyMode = msg.mode === 'controller' ? 'controller' : 'phone_screens';
         this.acceptedSlot = slot;
         this.seq = 0;
-        this.callbacks.onAccepted?.(room, slot);
+        this.callbacks.onAccepted?.(room, slot, mode);
+        return;
+      }
+
+      case 'mode_change': {
+        const mode: PartyMode = msg.mode === 'controller' ? 'controller' : 'phone_screens';
+        this.callbacks.onModeChange?.(mode);
+        return;
+      }
+
+      case 'init': {
+        if (!msg.payload || typeof msg.payload !== 'object') return;
+        const p = msg.payload as Record<string, unknown>;
+        this.callbacks.onInit?.({
+          room: typeof p.room === 'string' ? p.room : this.roomCode,
+          mode: p.mode === 'controller' ? 'controller' : 'phone_screens',
+          slot: typeof p.slot === 'number' ? p.slot : (this.acceptedSlot ?? 0),
+          playerId: typeof p.playerId === 'string' ? p.playerId : this.playerId,
+          carId: typeof p.carId === 'string' ? p.carId : 'player',
+          carIdx: typeof p.carIdx === 'number' ? p.carIdx : 0,
+          timeOfDay: typeof p.timeOfDay === 'string' ? p.timeOfDay : 'midday',
+          weatherMode: typeof p.weatherMode === 'string' ? p.weatherMode : 'dynamic',
+          totalLaps: typeof p.totalLaps === 'number' ? p.totalLaps : 3,
+          phase: typeof p.phase === 'string' ? p.phase : 'title',
+          circuitId: typeof p.circuitId === 'string' ? p.circuitId : 'apex_gp',
+          ambientSeed: typeof p.ambientSeed === 'number' ? p.ambientSeed : 2026,
+        });
+        return;
+      }
+
+      case 'snapshot': {
+        if (!msg.payload || typeof msg.payload !== 'object') return;
+        const p = msg.payload as Record<string, unknown>;
+        const cars: SnapshotCarTuple[] = [];
+        if (Array.isArray(p.cars)) {
+          for (let i = 0; i < Math.min(8, p.cars.length); i++) {
+            const c = p.cars[i];
+            if (!Array.isArray(c) || c.length < 15) continue;
+            cars.push([
+              Math.round(clampNum(Number(c[0]), 0, 15)),
+              clampNum(Number(c[1]), -1000, 1000),
+              clampNum(Number(c[2]), -100, 200),
+              clampNum(Number(c[3]), -1000, 1000),
+              clampNum(Number(c[4]), -10, 10),
+              clampNum(Number(c[5]), 0, 150),
+              Math.round(clampNum(Number(c[6]), 1, 8)),
+              clampNum(Number(c[7]), -1, 1),
+              c[8] ? 1 : 0,
+              c[9] ? 1 : 0,
+              c[10] ? 1 : 0,
+              Math.round(clampNum(Number(c[11]), 1, 20)),
+              Math.round(clampNum(Number(c[12]), 1, 99)),
+              Math.round(clampNum(Number(c[13]), 0, 100)),
+              Math.round(clampNum(Number(c[14]), 0, 100)),
+            ]);
+          }
+        }
+        this.callbacks.onSnapshot?.({
+          seq: typeof p.seq === 'number' ? Math.max(0, Math.floor(p.seq)) : 0,
+          t: typeof p.t === 'number' ? p.t : 0,
+          phase: typeof p.phase === 'string' ? p.phase : 'racing',
+          tod: typeof p.tod === 'string' ? p.tod : 'midday',
+          lights: typeof p.lights === 'number' ? p.lights : 0,
+          go: p.go ? 1 : 0,
+          rain: typeof p.rain === 'number' ? p.rain : 0,
+          wet: typeof p.wet === 'number' ? p.wet : 0,
+          cars,
+        });
         return;
       }
 
@@ -541,5 +665,34 @@ export class ControllerTransport extends BaseWsTransport {
     this.seq += 1;
     const clamped = clampInputPacket({ ...input, seq: this.seq });
     this.sendJson({ type: 'input', ...clamped });
+  }
+
+  sendClientReady(safe = false): void {
+    this.sendJson({ type: 'clientReady', safe });
+  }
+
+  sendInitAck(): void {
+    this.sendJson({ type: 'initAck' });
+  }
+
+  sendClientLog(level: ClientLogLevel, message: string, stack?: string): void {
+    const safeMsg = String(message || '').slice(0, 220);
+    let safeStack = stack ? String(stack).slice(0, 420) : undefined;
+    const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+    const build = (st?: string) => ({
+      type: 'clientLog',
+      level,
+      message: safeMsg,
+      stack: st,
+      playerId: this.playerId,
+    });
+    let payload = build(safeStack);
+    // Guarantee serialized UTF-8 payload stays strictly below the relay's 1 KB cap
+    while (safeStack && (encoder ? encoder.encode(JSON.stringify(payload)).length : JSON.stringify(payload).length) > 960) {
+      safeStack = safeStack.slice(0, Math.floor(safeStack.length * 0.65));
+      if (safeStack.length < 24) safeStack = undefined;
+      payload = build(safeStack);
+    }
+    this.sendJson(payload);
   }
 }

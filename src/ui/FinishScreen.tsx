@@ -1,15 +1,28 @@
 import { Home, RotateCcw, Trophy } from 'lucide-react';
+import type { RaceRewardSummary } from '../game/progression/Profile';
 import type { StandingEntry } from '../game/types';
 import { formatGap, formatRaceTime } from './formatTime';
+import { Podium } from './Podium';
 
 interface FinishScreenProps {
   results: StandingEntry[];
   loggedCollisionCount?: number;
+  rewards?: RaceRewardSummary | null;
+  championshipActionLabel?: string | null;
+  onChampionshipAction?: () => void;
   onRaceAgain: () => void;
   onMainMenu: () => void;
 }
 
-export function FinishScreen({ results, loggedCollisionCount = 0, onRaceAgain, onMainMenu }: FinishScreenProps) {
+export function FinishScreen({
+  results,
+  loggedCollisionCount = 0,
+  rewards = null,
+  championshipActionLabel = null,
+  onChampionshipAction,
+  onRaceAgain,
+  onMainMenu,
+}: FinishScreenProps) {
   const player = results.find((r) => r.isPlayer);
   const pos = player?.position ?? (results.length || 8);
 
@@ -43,6 +56,9 @@ export function FinishScreen({ results, loggedCollisionCount = 0, onRaceAgain, o
             </div>
           </div>
         </div>
+
+        {/* Top-3 Podium & Rewards Celebration */}
+        <Podium results={results} rewards={rewards} />
 
         {/* Player Per-Lap Times */}
         {player && player.lapTimes.length > 0 && (
@@ -129,11 +145,21 @@ export function FinishScreen({ results, loggedCollisionCount = 0, onRaceAgain, o
         </div>
 
         <div className="flex flex-wrap gap-3">
+          {championshipActionLabel && onChampionshipAction && (
+            <button
+              type="button"
+              onClick={onChampionshipAction}
+              className="gp-btn-primary flex-1 py-3 flex items-center justify-center gap-2 text-sm font-bold tracking-[0.14em] uppercase whitespace-nowrap cursor-pointer"
+            >
+              <Trophy className="w-4 h-4" />
+              <span>{championshipActionLabel}</span>
+            </button>
+          )}
           <button
             type="button"
             data-start="true"
             onClick={onRaceAgain}
-            className="gp-btn-primary flex-1 py-3 flex items-center justify-center gap-2 text-sm font-bold tracking-[0.14em] uppercase whitespace-nowrap cursor-pointer"
+            className={`${championshipActionLabel ? 'gp-btn-secondary' : 'gp-btn-primary'} flex-1 py-3 flex items-center justify-center gap-2 text-sm font-bold tracking-[0.14em] uppercase whitespace-nowrap cursor-pointer`}
           >
             <RotateCcw className="w-4 h-4" />
             <span>Race Again</span>

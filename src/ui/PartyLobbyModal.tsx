@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Copy, Check, Play, Smartphone, Wifi, WifiOff, X } from 'lucide-react';
-import type { ConnectionState, LanInfo, PartyControllerMember } from '../game/party/protocol';
+import { Copy, Check, MonitorPlay, Play, Smartphone, Wifi, WifiOff, X } from 'lucide-react';
+import type { ConnectionState, LanInfo, PartyControllerMember, PartyMode } from '../game/party/protocol';
 
 interface PartyLobbyModalProps {
   connState: ConnectionState;
   latencyMs: number | null;
   roomCode: string | null;
   members: PartyControllerMember[];
+  partyMode: PartyMode;
   relayUnavailable: boolean;
+  onChangeMode: (mode: PartyMode) => void;
   onKick: (playerId: string) => void;
   onClose: () => void;
   onStartRace: () => void;
@@ -26,7 +28,9 @@ export function PartyLobbyModal({
   latencyMs,
   roomCode,
   members,
+  partyMode,
   relayUnavailable,
+  onChangeMode,
   onKick,
   onClose,
   onStartRace,
@@ -63,7 +67,7 @@ export function PartyLobbyModal({
 
   const joinUrl =
     baseLanUrl && roomCode
-      ? `${baseLanUrl}/?role=controller&room=${encodeURIComponent(roomCode)}`
+      ? `${baseLanUrl}/?role=controller&room=${encodeURIComponent(roomCode)}&mode=${partyMode}`
       : null;
 
   useEffect(() => {
@@ -211,8 +215,40 @@ export function PartyLobbyModal({
               )}
             </div>
 
-            {/* Right: 4 Controller Slots */}
+            {/* Right: Mode Toggle + 4 Controller Slots */}
             <div className="flex flex-col justify-between gap-4">
+              <div className="bg-[#0A0D12] border border-white/10 p-2 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold tracking-[0.16em] uppercase text-slate-400 px-1">
+                  Display Mode
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onChangeMode('phone_screens')}
+                    className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-wider border inline-flex items-center gap-1.5 cursor-pointer ${
+                      partyMode === 'phone_screens'
+                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                        : 'bg-[#0E1116] text-slate-300 border-white/15 hover:border-white/40'
+                    }`}
+                  >
+                    <MonitorPlay className="w-3.5 h-3.5" />
+                    Phone Screens
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeMode('controller')}
+                    className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-wider border inline-flex items-center gap-1.5 cursor-pointer ${
+                      partyMode === 'controller'
+                        ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                        : 'bg-[#0E1116] text-slate-300 border-white/15 hover:border-white/40'
+                    }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Controller Only
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-bold tracking-[0.18em] uppercase text-slate-300 flex items-center gap-1.5">

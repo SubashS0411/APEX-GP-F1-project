@@ -178,6 +178,77 @@ export class AudioEngine {
     osc.stop(now + 0.18);
   }
 
+  /** Synthesizes an authentic high-RPM F1 pneumatic wheel-gun "BRRRT!" burst. */
+  playWheelGun(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1450, now);
+    osc.frequency.exponentialRampToValueAtTime(2200, now + 0.08);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.24);
+
+    // 58 Hz pneumatic impact hammer modulation
+    lfo.type = 'square';
+    lfo.frequency.value = 58;
+    lfoGain.gain.value = 420;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.03);
+    gain.gain.setValueAtTime(0.22, now + 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    lfo.start(now);
+    osc.start(now);
+    lfo.stop(now + 0.27);
+    osc.stop(now + 0.27);
+  }
+
+  /** Metallic hydraulic jack clunk on lift/drop. */
+  playJackClunk(): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.11);
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  /** Overhead pit gantry green-light GO chime. */
+  playPitReleaseChime(perfect: boolean): void {
+    if (!this.unlocked || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const freqs = perfect ? [880, 1320] : [784];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sine';
+      const t0 = now + idx * 0.07;
+      osc.frequency.setValueAtTime(f, t0);
+      g.gain.setValueAtTime(0.22, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(t0);
+      osc.stop(t0 + 0.22);
+    });
+  }
+
   dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

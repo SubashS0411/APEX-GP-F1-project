@@ -82,8 +82,9 @@ export class InputManager {
   attach(): void {
     if (this.attached) return;
     this.attached = true;
-    window.addEventListener('keydown', this.onKeyDown, { passive: false });
-    window.addEventListener('keyup', this.onKeyUp);
+    // Capture phase prevents focused UI buttons from swallowing turning/race keys.
+    window.addEventListener('keydown', this.onKeyDown, { capture: true, passive: false });
+    window.addEventListener('keyup', this.onKeyUp, { capture: true });
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
@@ -91,8 +92,8 @@ export class InputManager {
   detach(): void {
     if (!this.attached) return;
     this.attached = false;
-    window.removeEventListener('keydown', this.onKeyDown);
-    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('keydown', this.onKeyDown, { capture: true });
+    window.removeEventListener('keyup', this.onKeyUp, { capture: true });
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.clearAll();

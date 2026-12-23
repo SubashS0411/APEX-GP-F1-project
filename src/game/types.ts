@@ -1,5 +1,10 @@
+import type { AmbientSettings } from './ambient/types';
+import type { BroadcastBanner, OvertakeReplayFrame, RadioMessage } from './broadcast/BroadcastManager';
 import type { TyreCompound } from './config';
+import type { PitSequenceSnapshot } from './race/PitStopSystem';
 import type { WeatherMode, WeatherPhase } from './effects/WeatherSystem';
+import type { ArcadeRulesConfig, GameModeId, RaceEventsConfig } from './modes/types';
+import type { CircuitId } from './track/circuits';
 
 export type GamePhase =
   | 'loading'
@@ -11,7 +16,7 @@ export type GamePhase =
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'runoff' | 'grass' | 'gravel';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+export type GraphicsQuality = 'phone' | 'low' | 'medium' | 'high' | 'ultra';
 
 export type TimeOfDay = 'midday' | 'golden' | 'sunset' | 'night';
 
@@ -53,8 +58,12 @@ export interface TelemetrySample {
 
 export interface PerfStats {
   fps: number;
+  frameMs?: number;
   drawCalls: number;
   triangles: number;
+  ambientActors?: number;
+  gpuName?: string;
+  gpuTier?: 'dedicated' | 'integrated' | 'software' | 'unknown';
   showOverlay: boolean;
   suggestLowerQuality: boolean;
 }
@@ -223,6 +232,7 @@ export interface HudSnapshot {
   pitRequested: boolean;
   targetCompound: TyreCompound;
   pitTimer: number;
+  pitSequence?: PitSequenceSnapshot | null;
   inPitWindow: boolean;
   startingCompound: TyreCompound;
 
@@ -232,6 +242,29 @@ export interface HudSnapshot {
   perf: PerfStats;
   inputMonitorVisible: boolean;
   inputMonitorRows: InputMonitorRow[];
+
+  /** Living world, broadcast, modes & settings */
+  circuitId: CircuitId;
+  gameMode: GameModeId;
+  arcadeRules: ArcadeRulesConfig;
+  raceEvents: RaceEventsConfig;
+  ambientSettings: AmbientSettings;
+  ambientVolume: number;
+  paMuted: boolean;
+  broadcastBanner: BroadcastBanner | null;
+  broadcastRadio: RadioMessage | null;
+  overtakeReplayFrames: OvertakeReplayFrame[];
+  gapAheadSec: number | null;
+  gapBehindSec: number | null;
+  inBattle: boolean;
+  driftScore: number;
+  driftCombo: number;
+  driftAngleDeg: number;
+  slipstreamMeter: number;
+  eliminatedIds: string[];
+  yellowFlagActive: boolean;
+  safetyCarActive: boolean;
+  ghostDeltaSeconds: number | null;
 }
 
 export interface InputState {

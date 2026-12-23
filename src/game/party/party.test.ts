@@ -149,6 +149,65 @@ test('HTTPS WebSocket relay handles rooms, 4-player cap, clamping, stale seq dro
     const latMsg = await latP;
     assert.equal(typeof latMsg.ms, 'number');
 
+    // Phone Screens handshake: clientReady -> init -> initAck + compact 8-car snapshot broadcast <= 1 KB
+    const readyP = waitMessage(host, (m) => m.type === 'clientReady' && m.playerId === 'ctrl_0');
+    controllers[0].send(JSON.stringify({ type: 'clientReady', safe: true }));
+    const readyMsg = await readyP;
+    assert.equal(readyMsg.safe, true);
+
+    const initP = waitMessage(controllers[0], (m) => m.type === 'init');
+    host.send(
+      JSON.stringify({
+        type: 'init',
+        playerId: 'ctrl_0',
+        payload: {
+          room,
+          mode: 'phone_screens',
+          slot: 0,
+          playerId: 'ctrl_0',
+          carId: 'player',
+          carIdx: 0,
+          timeOfDay: 'midday',
+          weatherMode: 'dynamic',
+          totalLaps: 3,
+          phase: 'racing',
+        },
+      })
+    );
+    const initMsg = await initP;
+    assert.equal((initMsg.payload as Record<string, unknown>).carId, 'player');
+
+    const initAckP = waitMessage(host, (m) => m.type === 'initAck' && m.playerId === 'ctrl_0');
+    controllers[0].send(JSON.stringify({ type: 'initAck' }));
+    await initAckP;
+
+    const snapObj = {
+      type: 'snapshot',
+      payload: {
+        seq: 42,
+        t: 12.34,
+        phase: 'racing',
+        tod: 'midday',
+        lights: 0,
+        go: 0,
+        rain: 0,
+        wet: 0,
+        cars: Array.from({ length: 8 }, (_, i) => [i, -120.5 + i * 3, 0.2, -310.4 + i * 8, 3.14, 78.2, 7, 0.12, 0, 1, 0, i + 1, 2, 85, 72]),
+      },
+    };
+    const snapJson = JSON.stringify(snapObj);
+    assert.ok(Buffer.byteLength(snapJson, 'utf8') < 1024, `Snapshot payload too big: ${Buffer.byteLength(snapJson, 'utf8')}B`);
+    const snapP0 = waitMessage(controllers[0], (m) => m.type === 'snapshot');
+    const snapP1 = waitMessage(controllers[1], (m) => m.type === 'snapshot');
+    host.send(snapJson);
+    const s0 = await snapP0;
+    const s1 = await snapP1;
+    assert.equal(((s0.payload as Record<string, unknown>).cars as unknown[]).length, 8);
+    assert.equal((s1.payload as Record<string, unknown>).seq, 42);
+
+    // clientLog must be accepted without crashing or relaying to other phones
+    controllers[0].send(JSON.stringify({ type: 'clientLog', level: 'error', message: 'Test phone error', stack: 'at test:1:1', playerId: 'ctrl_0' }));
+
     // Controller disconnect notifies host & allows rejoin with same playerId
     const discP = waitMessage(host, (m) => m.type === 'controller_disconnected' && m.playerId === 'ctrl_2');
     controllers[2].close();

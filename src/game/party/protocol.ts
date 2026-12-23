@@ -1,5 +1,9 @@
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'lost';
 
+export type PartyMode = 'controller' | 'phone_screens';
+
+export type ClientLogLevel = 'info' | 'warn' | 'error';
+
 export interface ControllerInputPacket {
   seq: number;
   steer: number;
@@ -24,6 +28,63 @@ export interface ControllerStatusPayload {
   phase: string;
   carIdx?: number;
   cars?: CompactCarState[];
+}
+
+export interface PartyInitPayload {
+  room: string;
+  mode: PartyMode;
+  slot: number;
+  playerId: string;
+  carId: string;
+  carIdx: number;
+  timeOfDay: string;
+  weatherMode: string;
+  totalLaps: number;
+  phase: string;
+  circuitId?: string;
+  ambientSeed?: number;
+}
+
+/**
+ * Compact 3D snapshot tuple per car:
+ * [carIdx, x, y, z, heading, speed, gear, steer, brake01, boost01, drs01, pos, lap, tyre, fuel]
+ */
+export type SnapshotCarTuple = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
+export interface PartySnapshotPayload {
+  seq: number;
+  t: number;
+  phase: string;
+  tod: string;
+  lights: number;
+  go: number;
+  rain: number;
+  wet: number;
+  cars: SnapshotCarTuple[];
+}
+
+export interface ClientLogMessage {
+  type: 'clientLog';
+  level: ClientLogLevel;
+  message: string;
+  stack?: string;
+  playerId: string;
 }
 
 export interface PartyControllerMember {
@@ -70,12 +131,14 @@ export function buildWsUrl(overrideBase?: string): string {
 export function getOrCreatePlayerId(): string {
   const key = 'apex_gp_player_id';
   try {
-    const existing = window.localStorage.getItem(key);
+    // Use sessionStorage so refresh/reload keeps the same playerId & slot,
+    // while separate tabs in the same browser get unique playerIds (no rejoin fight).
+    const existing = window.sessionStorage.getItem(key);
     if (existing && /^[A-Za-z0-9_-]{4,48}$/.test(existing)) {
       return existing;
     }
     const generated = `p_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
-    window.localStorage.setItem(key, generated);
+    window.sessionStorage.setItem(key, generated);
     return generated;
   } catch {
     return `p_${Math.random().toString(36).slice(2, 12)}`;

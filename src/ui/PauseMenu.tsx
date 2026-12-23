@@ -1,16 +1,25 @@
 import { Home, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { AMBIENT_ACTIVITY_LABELS, type AmbientSettings } from '../game/ambient/types';
+import type { CircuitTheme } from '../game/track/circuits';
 import type { GraphicsQuality, TimeOfDay } from '../game/types';
 
 interface PauseMenuProps {
   graphicsQuality: GraphicsQuality;
   timeOfDay: TimeOfDay;
   muted: boolean;
+  ambientVolume?: number;
+  paMuted?: boolean;
+  ambientSettings?: AmbientSettings;
+  circuitTheme?: CircuitTheme;
   onResume: () => void;
   onRestart: () => void;
   onMainMenu: () => void;
   onToggleMute: () => void;
   onChangeQuality: (q: GraphicsQuality) => void;
   onChangeTimeOfDay: (tod: TimeOfDay) => void;
+  onChangeAmbientVolume?: (v: number) => void;
+  onTogglePaMute?: () => void;
+  onChangeAmbientSettings?: (s: AmbientSettings) => void;
 }
 
 const QUALITY_LEVELS: GraphicsQuality[] = ['low', 'medium', 'high', 'ultra'];
@@ -25,12 +34,18 @@ export function PauseMenu({
   graphicsQuality,
   timeOfDay,
   muted,
+  ambientVolume = 0.45,
+  paMuted = true,
+  ambientSettings,
   onResume,
   onRestart,
   onMainMenu,
   onToggleMute,
   onChangeQuality,
   onChangeTimeOfDay,
+  onChangeAmbientVolume,
+  onTogglePaMute,
+  onChangeAmbientSettings,
 }: PauseMenuProps) {
   return (
     <div
@@ -73,7 +88,7 @@ export function PauseMenu({
           </div>
         </div>
 
-        <div className="mb-5">
+        <div className="mb-4">
           <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-slate-400 mb-2">
             Graphics Quality
           </div>
@@ -94,6 +109,76 @@ export function PauseMenu({
             ))}
           </div>
         </div>
+
+        {(onChangeAmbientVolume || onTogglePaMute || (ambientSettings && onChangeAmbientSettings)) && (
+          <div className="mb-5 space-y-2.5 border-t border-white/10 pt-3">
+            {onChangeAmbientVolume && (
+              <div className="flex items-center justify-between gap-3 text-[10px] font-bold uppercase text-slate-300">
+                <span>Ambient Vol</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={ambientVolume}
+                  onChange={(e) => onChangeAmbientVolume(Number(e.target.value))}
+                  className="w-32 accent-[#00E5FF]"
+                />
+                <span className="font-mono w-8 text-right">{Math.round(ambientVolume * 100)}%</span>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              {onTogglePaMute && (
+                <button
+                  type="button"
+                  onClick={onTogglePaMute}
+                  className={`flex-1 py-1.5 text-[10px] font-bold uppercase border cursor-pointer ${
+                    !paMuted
+                      ? 'bg-[#00E5FF] text-[#0E1116] border-[#00E5FF]'
+                      : 'bg-[#0E1116] text-slate-300 border-white/15'
+                  }`}
+                >
+                  PA Voice: {paMuted ? 'Off' : 'On'}
+                </button>
+              )}
+              {ambientSettings && onChangeAmbientSettings && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeAmbientSettings({ ...ambientSettings, enabled: !ambientSettings.enabled })
+                  }
+                  className={`flex-1 py-1.5 text-[10px] font-bold uppercase border cursor-pointer ${
+                    ambientSettings.enabled
+                      ? 'bg-[#22C55E] text-[#0A160E] border-[#22C55E]'
+                      : 'bg-[#0E1116] text-slate-300 border-white/15'
+                  }`}
+                >
+                  Living World: {ambientSettings.enabled ? 'On' : 'Off'}
+                </button>
+              )}
+            </div>
+            {ambientSettings && ambientSettings.enabled && onChangeAmbientSettings && (
+              <div className="grid grid-cols-2 gap-1 max-h-24 overflow-y-auto pr-1">
+                {(Object.keys(AMBIENT_ACTIVITY_LABELS) as (keyof typeof AMBIENT_ACTIVITY_LABELS)[]).map((id) => (
+                  <label key={id} className="flex items-center gap-1.5 text-[9px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(ambientSettings.toggles[id])}
+                      onChange={(e) =>
+                        onChangeAmbientSettings({
+                          ...ambientSettings,
+                          toggles: { ...ambientSettings.toggles, [id]: e.target.checked },
+                        })
+                      }
+                      className="accent-[#00E5FF]"
+                    />
+                    <span className="truncate">{AMBIENT_ACTIVITY_LABELS[id]}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2.5">
           <button

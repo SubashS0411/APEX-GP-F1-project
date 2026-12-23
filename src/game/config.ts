@@ -96,12 +96,12 @@ export const CONFIG = {
     /** Drift slip factor controlling how smoothly tail kicks out. */
     driftFactor: 0.88,
 
-    /** Steering geometry and speed-sensitivity. */
-    maxSteerLowSpeed: 0.56,
-    maxSteerHighSpeed: 0.145,
-    steerSpeedFalloff: 0.029,
-    steerInputRate: 5.2,
-    steerReturnRate: 7.8,
+    /** Steering geometry and speed-sensitivity (tuned for crisp turn-in & chicane snap). */
+    maxSteerLowSpeed: 0.62,
+    maxSteerHighSpeed: 0.175,
+    steerSpeedFalloff: 0.027,
+    steerInputRate: 10.5,
+    steerReturnRate: 13.5,
     wheelbase: 3.4,
 
     /** Surface modifiers: [lateralGripMult, rollingDragMult, speedCapMult, shakeIntensity]. */
@@ -294,6 +294,17 @@ export const CONFIG = {
   ] as DriverConfig[],
 
   graphics: {
+    phone: {
+      shadowMapSize: 0,
+      enableShadows: false,
+      enablePostProcessing: false,
+      crowdDensity: 0.0,
+      treeScale: 0.0,
+      smokeCapacity: 0,
+      sparkCapacity: 0,
+      skidCapacity: 0,
+      maxPixelRatio: 1.5,
+    },
     low: {
       shadowMapSize: 0,
       enableShadows: false,
@@ -317,15 +328,15 @@ export const CONFIG = {
       maxPixelRatio: 1.25,
     },
     high: {
-      shadowMapSize: 2048,
+      shadowMapSize: 1024,
       enableShadows: true,
       enablePostProcessing: true,
       crowdDensity: 0.85,
       treeScale: 0.9,
-      smokeCapacity: 160,
-      sparkCapacity: 100,
-      skidCapacity: 320,
-      maxPixelRatio: 1.75,
+      smokeCapacity: 140,
+      sparkCapacity: 90,
+      skidCapacity: 280,
+      maxPixelRatio: 1.5,
     },
     ultra: {
       shadowMapSize: 2048,

@@ -90,7 +90,7 @@ export class PostProcessor {
     this.composer.addPass(new RenderPass(scene, camera));
 
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(2, Math.floor(width / 2)), Math.max(2, Math.floor(height / 2))),
+      new THREE.Vector2(Math.max(2, Math.floor(width / 4)), Math.max(2, Math.floor(height / 4))),
       0.18,
       0.42,
       0.9
@@ -108,7 +108,7 @@ export class PostProcessor {
 
   setSize(width: number, height: number): void {
     this.composer.setSize(width, height);
-    this.bloomPass.resolution.set(Math.max(2, Math.floor(width / 2)), Math.max(2, Math.floor(height / 2)));
+    this.bloomPass.resolution.set(Math.max(2, Math.floor(width / 4)), Math.max(2, Math.floor(height / 4)));
   }
 
   render(time: number, speedNorm: number, isBoosting: boolean): void {
